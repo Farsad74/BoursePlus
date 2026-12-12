@@ -1,13 +1,6 @@
 /.env
-/.venv/
-/venv/
+/node_modules/
 /data/
-__pycache__/
-*.py[cod]
-/.ruff_cache/
 /build/
 /dist/
-/BourseYar-host.zip
-/BourseYar-deploy-*.zip
 /bourseyar-filter-log-*.csv
-*.egg-info/

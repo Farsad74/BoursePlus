@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e141c">
+  <meta name="description" content="BourseYar — دیده‌بان مستقل بازار بورس با فیلترهای قابل ویرایش، لاگ تطابق، واچ‌لیست و صفحهٔ سهم‌های خریداری‌شده.">
+  <meta property="og:title" content="BourseYar | دیده‌بان بازار">
+  <meta property="og:description" content="دیده‌بان مستقل بازار بورس با فیلترهای قابل ویرایش، لاگ تطابق، واچ‌لیست و صفحهٔ سهم‌های خریداری‌شده.">
+  <title>BourseYar | دیده‌بان بازار</title>
+  <link rel="icon" href="/static/brand/bourseyar-favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <link rel="stylesheet" href="/static/css/bourseyar.css">
+  <link rel="stylesheet" href="/static/css/footer.css">
+  <script src="/static/js/bourseyar.js" type="module"></script>
+</head>
+<body>
+  <a class="skip-link" href="#market">رفتن به دیده‌بان</a>
+  <%- include('partials/header', { current, alertControls: true }) %>
+
+  <main id="market" class="frame">
+    <div class="page-heading">
+      <div class="title-row">
+        <h1>دیده‌بان بازار</h1>
+        <button id="bourseyar-refresh" class="refresh" type="button" aria-label="تازه‌سازی">↻</button>
+      </div>
+      <div class="overview">
+        <div class="market-status">
+          <div class="status-cell">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="bourseyar-status" role="status">در حال دریافت…</span>
+          </div>
+          <div class="updated">
+            <span>آخرین دریافت</span>
+            <time id="bourseyar-updated" dir="ltr" title="زمان تهران">—</time>
+          </div>
+        </div>
+        <div class="quota">
+          <div class="quota-line">
+            <span id="quota-label">سهمیهٔ جلسه</span>
+            <span class="quota-count"><bdi id="bourseyar-quota-used">—</bdi> از <bdi id="bourseyar-quota-target">—</bdi></span>
+          </div>
+          <progress id="bourseyar-quota-progress" aria-labelledby="quota-label" value="0" max="1"></progress>
+          <span class="quota-remaining"><strong id="bourseyar-quota-remaining">—</strong> باقی‌مانده</span>
+        </div>
+        <form id="bourseyar-collection-form" class="collection-setting">
+          <label for="bourseyar-collection-interval">فاصلهٔ دریافت API</label>
+          <div class="collection-controls">
+            <input id="bourseyar-collection-interval" type="text" inputmode="numeric" dir="ltr"
+                   value="15" maxlength="5" aria-describedby="bourseyar-collection-unit" required>
+            <span id="bourseyar-collection-unit">ثانیه</span>
+            <button id="bourseyar-collection-save" type="submit">ذخیره</button>
+          </div>
+          <p id="bourseyar-collection-message" class="notice" role="status" hidden></p>
+        </form>
+      </div>
+    </div>
+    <p id="bourseyar-message" class="notice" role="status" hidden></p>
+    <div id="bourseyar-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- ================= صفحهٔ دیده‌بان ================= -->
+    <section id="bourseyar-view-dashboard" class="view dashboard-grid" hidden>
+      <aside class="activity-panel activity-live" aria-labelledby="live-matches-title">
+        <div class="activity-heading">
+          <h2 id="live-matches-title">سهم‌های لحظه‌ای</h2>
+          <a id="bourseyar-live-matches-more" class="activity-more" href="/history" hidden
+             aria-label="مشاهدهٔ همهٔ سهم‌های ثبت‌شدهٔ امروز" title="همهٔ سهم‌های امروز">+</a>
+        </div>
+        <ul id="bourseyar-live-matches" class="activity-list" aria-live="polite"></ul>
+      </aside>
+      <div class="dashboard-market">
+        <section class="signal-section buy-panel growth" aria-labelledby="buy-title">
+          <div class="panel-heading">
+            <h2 id="buy-title"><span aria-hidden="true">↗</span> پیشنهاد خرید</h2>
+            <span id="bourseyar-recommendations-count" class="badge"></span>
+          </div>
+          <p class="hint">نمادهایی با رشد تازه که با دست‌کم یک فیلتر فعال منطبق‌اند.</p>
+          <!-- One tab per enabled formula filter; every group keeps its own results. -->
+          <div id="bourseyar-reco-tabs" class="reco-tabs" role="group" aria-label="نتایج هر فیلتر فعال"></div>
+          <div id="bourseyar-recommendations" class="card-grid"><p class="empty">پیشنهاد فعالی نیست</p></div>
+        </section>
+
+        <section id="bourseyar-alert-panel" class="signal-section falling" aria-labelledby="alerts-title" hidden>
+          <div class="panel-heading">
+            <h2 id="alerts-title"><span aria-hidden="true">!</span> هشدار ریزش سهم‌های من</h2>
+            <span id="bourseyar-alerts-count" class="badge"></span>
+          </div>
+          <div id="bourseyar-alerts" class="card-grid"></div>
+        </section>
+
+        <!-- Each direction is independently browsable so both remain visible. -->
+        <div class="market-grid">
+          <section class="market-panel growth" aria-labelledby="growth-title">
+            <div class="panel-heading">
+              <h2 id="growth-title"><span aria-hidden="true">↗</span> در حال رشد</h2>
+              <span id="bourseyar-growth-count" class="badge"></span>
+            </div>
+            <div id="bourseyar-growth" class="stock-list"><p class="empty">در انتظار داده</p></div>
+            <button id="bourseyar-growth-more" class="show-more" type="button" hidden>نمایش بیشتر</button>
+          </section>
+          <section class="market-panel falling" aria-labelledby="falling-title">
+            <div class="panel-heading">
+              <h2 id="falling-title"><span aria-hidden="true">↘</span> در حال ریزش</h2>
+              <span id="bourseyar-falling-count" class="badge"></span>
+            </div>
+            <div id="bourseyar-falling" class="stock-list"><p class="empty">در انتظار داده</p></div>
+            <button id="bourseyar-falling-more" class="show-more" type="button" hidden>نمایش بیشتر</button>
+          </section>
+        </div>
+      </div>
+      <aside class="activity-panel activity-history" aria-labelledby="recent-matches-title">
+        <div class="activity-heading">
+          <h2 id="recent-matches-title">سهم‌های تاریخی</h2>
+          <a id="bourseyar-recent-matches-more" class="activity-more" href="/history" hidden
+             aria-label="مشاهدهٔ همهٔ سهم‌های ثبت‌شدهٔ امروز" title="همهٔ سهم‌های امروز">+</a>
+        </div>
+        <ul id="bourseyar-recent-matches" class="activity-list"></ul>
+        <p id="bourseyar-recent-matches-empty" class="activity-empty">هنوز تطابقی برای امروز ثبت نشده است.</p>
+      </aside>
+    </section>
+
+    <!-- ================= صفحهٔ فیلترها ================= -->
+    <section id="bourseyar-view-filters" class="view" hidden aria-labelledby="filters-page-title">
+      <div class="page-toolbar">
+        <h2 id="filters-page-title">فیلترها</h2>
+        <div class="filters-toolbar-actions">
+          <div class="drop-setting">
+            <label for="bourseyar-drop-pct">آستانهٔ هشدار ریزش (٪)</label>
+            <input id="bourseyar-drop-pct" type="text" inputmode="decimal" dir="ltr" maxlength="16" required>
+          </div>
+          <div id="bourseyar-filter-picker">
+            <button id="bourseyar-add-filter" type="button" aria-expanded="false"
+                    aria-controls="bourseyar-filter-choices" disabled>+ فیلتر جدید</button>
+            <div id="bourseyar-filter-choices" class="filter-choices" role="group" aria-label="نوع فیلتر جدید" hidden></div>
+          </div>
+        </div>
+      </div>
+      <div id="bourseyar-filter-panels" class="filter-page-grid"></div>
+      <p id="bourseyar-filter-empty" class="empty" hidden>فیلتری برای نمایش وجود ندارد.</p>
+      <details class="formula-help">
+        <summary>راهنمای کوتاه فرمول</summary>
+        <p>تیک کنار هر شرط، آن را در همین فیلتر فعال می‌کند؛ «ترکیب شرط‌ها» همه یا حداقل یکی را می‌گیرد. بین فیلترهای فعال حالت OR است.</p>
+        <code dir="ltr">interval_pct &gt; 0.2</code>
+        <code dir="ltr">tvol &gt; 1000000</code>
+        <p><bdi>interval_pct</bdi> تغییر رخداد اخیر، <bdi>plp</bdi> تغییر روزانه، <bdi>pl</bdi> آخرین قیمت و <bdi>tvol</bdi> حجم روز است.</p>
+      </details>
+      <p id="bourseyar-filter-message" class="notice" role="status" hidden></p>
+      <button id="bourseyar-save" class="primary" type="submit">ذخیره</button>
+
+      <!-- Stock details open only on click and stay in closable tabs. -->
+      <div id="bourseyar-stock-tabs-host" hidden>
+        <div class="stock-tabs-heading">
+          <h2>جزئیات سهم</h2>
+          <span class="hint">هر تب را می‌توان بست تا تب‌ها زیاد نشوند.</span>
+        </div>
+        <div id="bourseyar-stock-tabs" class="reco-tabs stock-tabs" role="group" aria-label="تب سهم‌های باز"></div>
+        <div id="bourseyar-stock-detail" class="stock-detail"></div>
+      </div>
+    </section>
+
+    <!-- ================= صفحهٔ واچ‌لیست ================= -->
+    <section id="bourseyar-view-watchlist" class="view" hidden aria-labelledby="watchlist-title">
+      <div class="page-toolbar">
+        <h2 id="watchlist-title">واچ‌لیست من</h2>
+        <span id="bourseyar-watchlist-count" class="badge"></span>
+      </div>
+      <p class="hint">سیگنال «ریختن» یعنی سهم رو به رشد است و حداقل یک فیلتر فعال را ارضا می‌کند. افت از آستانهٔ ریزش یا تطابق با یک فیلتر فروش می‌تواند سیگنال «فروش» ایجاد کند. سهم فروخته‌شده را می‌توانی از فهرست حذف کنی.</p>
+      <div class="watchlist-add">
+        <label for="bourseyar-symbol-search">افزودن سهم</label>
+        <input id="bourseyar-symbol-search" type="search" maxlength="120" autocomplete="off" placeholder="نام یا نماد، مثلاً فولاد">
+        <label for="bourseyar-watch-kind">افزودن به</label>
+        <select id="bourseyar-watch-kind">
+          <option value="watch">زیر نظر</option>
+          <option value="owned">خریداری‌شده</option>
+        </select>
+      </div>
+      <div id="bourseyar-symbol-results" class="symbol-results"></div>
+      <p id="bourseyar-holdings-message" class="notice" role="status" hidden></p>
+      <div id="bourseyar-holdings-list" class="holding-list"></div>
+    </section>
+
+  </main>
+
+  <%- include('partials/footer', { alertControls: true }) %>
+</body>
+</html>
