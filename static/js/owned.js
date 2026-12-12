@@ -1,4 +1,5 @@
 import {monitorAlertNotifications} from './alert-notifications.js';
+import {authFetch, requireActiveSession} from './firebase-client.js';
 
 (() => {
   'use strict';
@@ -42,8 +43,7 @@ import {monitorAlertNotifications} from './alert-notifications.js';
   async function request(path = '', options = {}) {
     const timeout = AbortSignal.timeout(12000);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-    const response = await fetch(endpoint + path, {cache: 'no-store', ...options, signal});
-    if (response.status === 401) location.replace('/login');
+    const response = await authFetch(endpoint + path, {cache: 'no-store', ...options, signal});
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       throw new Error(typeof body?.detail === 'string' ? body.detail : 'دریافت یا ذخیرهٔ اطلاعات ممکن نشد.');
@@ -479,6 +479,8 @@ import {monitorAlertNotifications} from './alert-notifications.js';
     frame = requestAnimationFrame(renderCharts);
   });
   observer.observe($('owned-panel'));
-  refresh();
-  setInterval(() => { if (!document.hidden || notifications.soundEnabled) refresh(); }, 10000);
+  requireActiveSession().then(() => {
+    refresh();
+    setInterval(() => { if (!document.hidden || notifications.soundEnabled) refresh(); }, 10000);
+  }).catch(() => {});
 })();

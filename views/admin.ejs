@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e141c">
+  <title>پنل مدیریت | بورس‌یار</title>
+  <link rel="icon" href="/static/brand/bourseyar-favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <link rel="stylesheet" href="/static/css/bourseyar.css">
+  <link rel="stylesheet" href="/static/css/footer.css">
+  <script src="/static/js/admin.js" type="module"></script>
+</head>
+<body>
+  <a class="skip-link" href="#page-main">رفتن به پنل مدیریت</a>
+  <%- include('partials/header', { current: 'admin', alertControls: false }) %>
+  <main id="page-main" class="frame admin-main">
+    <section class="admin-section" aria-labelledby="collector-title">
+      <div class="history-header">
+        <div>
+          <h1 id="collector-title">تنظیمات فراخوانی API و کلیدها</h1>
+          <p class="history-date">ماجول یگانهٔ دریافت داده از بورس و ذخیره در پایگاه داده؛ فعال‌سازی، کلیدهای دسترسی، بازهٔ زمانی و سهمیه (فقط مدیر سایت)</p>
+        </div>
+        <div class="history-actions">
+          <button id="collector-fetch-now" type="button" class="primary">دریافت فوری الان</button>
+          <button id="collector-reset-blocks" type="button">رفع مسدودیت کلیدها</button>
+          <button id="collector-refresh" class="refresh" type="button" aria-label="تازه‌سازی وضعیت API">↻</button>
+        </div>
+      </div>
+
+      <p id="collector-status-msg" class="notice" role="status" hidden></p>
+
+      <div class="admin-overview" id="collector-overview">
+        <div class="admin-stat">
+          <span class="admin-stat-label">وضعیت دریافت خودکار</span>
+          <strong id="collector-state">—</strong>
+          <small id="collector-last-fetch">—</small>
+        </div>
+        <div class="admin-stat">
+          <span class="admin-stat-label">سهمیهٔ جلسه</span>
+          <strong id="collector-session-usage">—</strong>
+          <small id="collector-daily-usage">—</small>
+        </div>
+        <div class="admin-stat">
+          <span class="admin-stat-label">آخرین خطای سرویس</span>
+          <strong id="collector-error-state">بدون خطا</strong>
+          <small id="collector-error-time"></small>
+        </div>
+      </div>
+
+      <form id="collector-settings-form" class="admin-card admin-form-grid">
+        <div class="admin-field admin-field-full">
+          <label class="admin-checkbox">
+            <input id="collector-polling-enabled" type="checkbox">
+            <span>دریافت خودکار داده در ساعات بازار فعال باشد</span>
+          </label>
+        </div>
+        <div class="admin-field admin-field-wide">
+          <label for="collector-api-url">آدرس سرویس API بورس</label>
+          <input id="collector-api-url" type="url" dir="ltr" maxlength="500" required>
+        </div>
+        <div class="admin-field">
+          <label for="collector-active-key">کلید اولویت‌دار</label>
+          <select id="collector-active-key"></select>
+        </div>
+        <div class="admin-field">
+          <label for="collector-interval">فاصلهٔ فراخوانی (ثانیه)</label>
+          <input id="collector-interval" type="text" inputmode="numeric" dir="ltr" maxlength="5" required>
+        </div>
+        <div class="admin-field">
+          <label for="collector-timeout">مهلت درخواست (میلی‌ثانیه)</label>
+          <input id="collector-timeout" type="text" inputmode="numeric" dir="ltr" maxlength="6" required>
+        </div>
+        <div class="admin-field">
+          <label for="collector-session-target">سقف درخواست هر جلسه</label>
+          <input id="collector-session-target" type="text" inputmode="numeric" dir="ltr" maxlength="6" required>
+        </div>
+        <div class="admin-field">
+          <label for="collector-primary-cap">ظرفیت روزانه کلید اصلی</label>
+          <input id="collector-primary-cap" type="text" inputmode="numeric" dir="ltr" maxlength="6" required>
+        </div>
+        <div class="admin-field">
+          <label for="collector-backup-cap">ظرفیت روزانه کلیدهای پشتیبان</label>
+          <input id="collector-backup-cap" type="text" inputmode="numeric" dir="ltr" maxlength="6" required>
+        </div>
+        <div class="admin-field admin-field-full admin-form-actions">
+          <button id="collector-save-btn" type="submit" class="primary">ذخیرهٔ تنظیمات فراخوانی</button>
+        </div>
+      </form>
+
+      <div class="admin-card admin-keys-panel">
+        <div class="panel-heading">
+          <h2>مدیریت کلیدهای API</h2>
+          <span id="collector-keys-count" class="badge"></span>
+        </div>
+        <form id="collector-key-form" class="admin-key-add">
+          <div class="admin-field">
+            <label for="key-label-select">برچسب کلید</label>
+            <select id="key-label-select">
+              <option value="primary">primary (اصلی)</option>
+              <option value="secondary">secondary (دوم)</option>
+              <option value="backup_1">backup_1</option>
+              <option value="backup_2">backup_2</option>
+              <option value="backup_3">backup_3</option>
+              <option value="backup_4">backup_4</option>
+              <option value="backup_5">backup_5</option>
+              <option value="backup_6">backup_6</option>
+              <option value="backup_7">backup_7</option>
+              <option value="backup_8">backup_8</option>
+              <option value="backup_9">backup_9</option>
+              <option value="backup_10">backup_10</option>
+              <option value="backup_11">backup_11</option>
+              <option value="backup_12">backup_12</option>
+            </select>
+          </div>
+          <div class="admin-field admin-field-wide">
+            <label for="key-secret-input">مقدار جدید کلید API</label>
+            <input id="key-secret-input" type="password" dir="ltr" maxlength="256" autocomplete="off"
+                   placeholder="کلید جدید را وارد کنید" required>
+          </div>
+          <button id="key-save-btn" type="submit" class="primary">ثبت / جایگزینی کلید</button>
+        </form>
+
+        <div class="history-scroll">
+          <table class="history-table admin-keys-table" aria-label="فهرست کلیدهای API">
+            <thead>
+              <tr>
+                <th scope="col">برچسب</th>
+                <th scope="col">کلید (ماسک‌شده)</th>
+                <th scope="col">مصرف ۲۴ ساعت</th>
+                <th scope="col">وضعیت</th>
+                <th scope="col">عملیات</th>
+              </tr>
+            </thead>
+            <tbody id="collector-keys-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="admin-section" aria-labelledby="admin-title">
+      <div class="history-header">
+        <div>
+          <h2 id="admin-title" class="admin-section-title">مدیریت کاربران</h2>
+          <p class="history-date">فعال‌سازی، غیرفعال‌سازی، تنظیم نقش و حذف حساب‌های کاربری</p>
+        </div>
+        <div class="history-actions">
+          <span id="admin-count" class="badge"></span>
+          <button id="admin-refresh" class="refresh" type="button" aria-label="تازه‌سازی فهرست کاربران">↻</button>
+        </div>
+      </div>
+
+      <p id="admin-status" class="notice" role="status">در حال بارگذاری کاربران…</p>
+
+      <div id="admin-scroll" class="history-scroll" role="region" aria-labelledby="admin-title" tabindex="0" hidden>
+        <table class="history-table admin-table" aria-labelledby="admin-title">
+          <thead>
+            <tr>
+              <th scope="col">نام نمایشی</th>
+              <th scope="col">ایمیل</th>
+              <th scope="col">نقش</th>
+              <th scope="col">وضعیت</th>
+              <th scope="col">تاریخ ثبت‌نام</th>
+              <th scope="col">عملیات</th>
+            </tr>
+          </thead>
+          <tbody id="admin-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="admin-delete-dialog" class="admin-dialog" aria-labelledby="admin-delete-title">
+    <div class="dialog-heading">
+      <h2 id="admin-delete-title">حذف حساب کاربری</h2>
+    </div>
+    <p id="admin-delete-text" class="admin-dialog-text"></p>
+    <div class="admin-dialog-actions">
+      <button id="admin-delete-confirm" type="button" class="danger-btn">حذف قطعی</button>
+      <button id="admin-delete-cancel" type="button">انصراف</button>
+    </div>
+  </dialog>
+
+  <%- include('partials/footer', { alertControls: false }) %>
+</body>
+</html>

@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { BrsApiClient, KeyBudgetPool, loadCredentials } from './brsapi.js';
 import {
   collectFieldNames,
   combineConditions,
@@ -10,20 +9,23 @@ import {
   RAW_FIELDS,
   type ExprNode,
 } from './filterExpression.js';
+import {
+  commitWorkspaceSettings,
+  fetchWorkspaceSettings,
+  type PersistedWorkspaceSettings,
+} from './firestoreRest.js';
 import { instrumentMetadata, normalize } from './instruments.js';
 import {
   CLOSE_SECONDS,
   getTehranParts,
   OPEN_SECONDS,
-  pacingSeconds,
   PURGE_SECONDS,
-  REQUEST_INTERVAL,
-  SAFE_INTERVAL,
   sessionStatus,
   sourceSeconds,
 } from './marketSession.js';
+import type { MarketReadStore } from './marketStore.js';
 import { number } from './numbers.js';
-import { dailyBar, HISTORY_DAYS, intradayBars, percentage, quoteDetails, type DailyBar } from './ownedStocks.js';
+import { dailyBar, intradayBars, percentage, quoteDetails } from './ownedStocks.js';
 import {
   CLASSIC_FILTER_ID,
   CLASSIC_MATCH_LABELS,
@@ -41,6 +43,7 @@ const FRESH_SECONDS = 60;
 const MAX_MOVE_SECONDS = 180;
 const LIVE_SECONDS = 10;
 const ALERT_SECONDS = 60;
+const WORKSPACE_IDLE_MS = 12 * 60 * 60 * 1000;
 const SESSION_FILTER_IDS = new Set([CLASSIC_FILTER_ID, DECLINING_STOCKS_FILTER_ID]);
 const METRIC_SET = new Set<string>(METRIC_FIELDS);
 
@@ -149,6 +152,8 @@ interface MarketReport {
   received_at_ms: number;
   observations: Observation[];
 }
+
+type MarketEntry = ReturnType<typeof buildMarketEntry>;
 
 function compileRules(settings: BourseYarSettings): Map<string, CompiledRule> {
   const compiled = new Map<string, CompiledRule>();
@@ -290,91 +295,387 @@ function quoteAge(row: MarketRow, fields: Record<string, number | string | null>
   return null;
 }
 
-export class BourseYarRuntime {
-  private settings: BourseYarSettings = defaultSettings();
-  private compiled = compileRules(this.settings);
-  private collectionIntervalSeconds = REQUEST_INTERVAL;
-  private credentials = loadCredentials();
-  private budget = new KeyBudgetPool(this.credentials);
-  private client: BrsApiClient | null = null;
+class UserWorkspace {
+  readonly uid: string;
+  settings: BourseYarSettings;
+  compiled: Map<string, CompiledRule>;
+  lastAccessMs: number = Date.now();
 
+  matchCache = new Map<string, string[]>();
+  filterStateDay = '';
+  filterStateCaptureId = -1;
+  filterStateRevision = -1;
+  activeFilterState = new Map<string, Record<string, string>>();
+  filterBatches: FilterBatch[] = [];
+  batchCounter = 0;
+
+  ownedIntraday = new Map<string, Array<{ stamp: unknown; price: number; receivedAt: Date }>>();
+
+  constructor(uid: string, settings: BourseYarSettings) {
+    this.uid = uid;
+    this.settings = settings;
+    this.compiled = compileRules(settings);
+  }
+
+  touch(): void {
+    this.lastAccessMs = Date.now();
+  }
+
+  resetSessionData(): void {
+    this.matchCache.clear();
+    this.filterBatches = [];
+    this.activeFilterState.clear();
+    this.ownedIntraday.clear();
+  }
+
+  persistedPayload(settingsOverride?: BourseYarSettings): PersistedWorkspaceSettings {
+    const targetSettings = settingsOverride ?? this.settings;
+    return {
+      ownerId: this.uid,
+      revision: targetSettings.revision,
+      drop_pct: targetSettings.drop_pct,
+      filters: targetSettings.filters,
+      holdings: targetSettings.holdings,
+    };
+  }
+
+  recordOwnedBars(rawRows: Map<string, Record<string, unknown>>, receivedAt: Date): void {
+    for (const h of this.settings.holdings) {
+      if (h.kind !== 'owned') continue;
+      const raw = rawRows.get(h.id);
+      if (!raw) continue;
+      const price = number(raw, 'pl');
+      if (price !== null && price > 0) {
+        const intra = this.ownedIntraday.get(h.id) ?? [];
+        intra.push({ stamp: raw.time, price, receivedAt });
+        if (intra.length > 1500) intra.shift();
+        this.ownedIntraday.set(h.id, intra);
+      }
+    }
+  }
+
+  matchingRules(fields: Record<string, number | string | null>, quoteFresh: boolean): BourseYarFilter[] {
+    const values: Record<string, number | string | null> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      values[k] = expressionValue(v);
+    }
+    const matched: BourseYarFilter[] = [];
+    for (const rule of this.settings.filters) {
+      if (!rule.enabled) continue;
+      const compiled = this.compiled.get(rule.id);
+      if (!compiled || !compiled.nodes.length) continue;
+      if (!quoteFresh && compiled.requiresFreshQuote) continue;
+      const scope = { ...values, ...compiled.parameters };
+      const outcomes = compiled.nodes.map((node) => {
+        const res = evaluate(node, scope);
+        return res === true ? true : res === false ? false : null;
+      });
+      if (combineConditions(outcomes, rule.mode === 'all') === true) {
+        matched.push(rule);
+      }
+    }
+    return matched;
+  }
+
+  matchedFilterNames(key: string, fields: Record<string, number | string | null>, quoteFresh: boolean): string[] {
+    const cacheKey = `${key}:${quoteFresh ? 1 : 0}`;
+    const cached = this.matchCache.get(cacheKey);
+    if (cached) return cached;
+    const names = this.matchingRules(fields, quoteFresh).map((r) => r.name);
+    this.matchCache.set(cacheKey, names);
+    return names;
+  }
+
+  recordActivity(now: Date, report: MarketReport | null, marketEntries: Map<string, MarketEntry>): void {
+    if (!report || !captureIsFresh(report, now)) return;
+    const parts = getTehranParts(now);
+    const day = parts.dateIso;
+    const captureId = report.poll_id;
+    const revision = this.settings.revision;
+
+    if (
+      this.filterStateDay === day &&
+      (captureId < this.filterStateCaptureId ||
+        (captureId === this.filterStateCaptureId && revision <= this.filterStateRevision))
+    ) {
+      return;
+    }
+
+    const previous = this.filterStateDay === day ? this.activeFilterState : new Map<string, Record<string, string>>();
+    const definitions = new Map<string, { signature: string; snapshot: FilterSnapshot }>();
+    for (const rule of this.settings.filters) {
+      if (!rule.enabled) continue;
+      const disabled = new Set(rule.disabled_conditions);
+      const conditions = rule.expressions.filter((_, idx) => !disabled.has(idx));
+      const snapBase = {
+        filter_name: rule.name,
+        mode: rule.mode,
+        conditions,
+        parameters: rule.parameters,
+      };
+      const signature = crypto.createHash('sha256').update(JSON.stringify(snapBase)).digest('hex');
+      let logFields = [...(this.compiled.get(rule.id)?.names ?? [])];
+      if (rule.id === CLASSIC_FILTER_ID) {
+        logFields = [...new Set([...Object.keys(CLASSIC_MATCH_LABELS), ...logFields])];
+      }
+      definitions.set(rule.id, {
+        signature,
+        snapshot: { ...snapBase, filter_id: rule.id, log_fields: logFields },
+      });
+    }
+
+    const active = new Map<string, Record<string, string>>();
+    const arrivals: FilterArrival[] = [];
+    const owned = new Set(this.settings.holdings.filter((h) => h.kind === 'owned').map((h) => h.id));
+    const wall = parts.timeSeconds;
+
+    for (const [key, entry] of marketEntries) {
+      const age = quoteAge(entry.row, entry.fields, wall);
+      if (age === null) continue;
+      const arrived: FilterSnapshot[] = [];
+      const symbolState: Record<string, string> = {};
+      for (const rule of this.matchingRules(entry.fields, age <= FRESH_SECONDS)) {
+        const def = definitions.get(rule.id);
+        if (!def) continue;
+        symbolState[rule.id] = def.signature;
+        if (owned.has(key) && rule.id === DECLINING_STOCKS_FILTER_ID) {
+          symbolState.owned_decline =
+            previous.get(key)?.owned_decline || `declining:${day}:${key}:${captureId}:${revision}`;
+        }
+        if (previous.get(key)?.[rule.id] !== def.signature) {
+          arrived.push(def.snapshot);
+        }
+      }
+      if (Object.keys(symbolState).length) active.set(key, symbolState);
+      if (arrived.length) {
+        const matchValues: Record<string, unknown> = {};
+        for (const r of arrived) {
+          for (const field of r.log_fields) {
+            if (Object.hasOwn(entry.fields, field)) matchValues[field] = entry.fields[field];
+          }
+        }
+        const sourceTime = (entry.row.source_time ?? '')
+          .split(':')
+          .map((p) => p.padStart(2, '0'))
+          .join(':');
+        const arrival: FilterArrival = {
+          id: key,
+          symbol: entry.row.symbol,
+          name: entry.row.name,
+          price: entry.row.last_price,
+          matched_at: parts.isoTimestamp,
+          source_time: sourceTime,
+          filters: arrived,
+          match_values: matchValues,
+        };
+        if (owned.has(key)) {
+          const dec = arrived.find((r) => r.filter_id === DECLINING_STOCKS_FILTER_ID);
+          if (dec) arrival.owned_declining_filter = dec.filter_name;
+        }
+        arrivals.push(arrival);
+      }
+    }
+
+    if (arrivals.length) {
+      const batchId = ++this.batchCounter;
+      this.filterBatches.push({
+        id: batchId,
+        day,
+        matched_at: parts.isoTimestamp,
+        matched_at_ms: now.getTime(),
+        events: arrivals.sort((a, b) => a.id.localeCompare(b.id)),
+      });
+      if (this.filterBatches.length > 500) this.filterBatches.shift();
+    }
+    this.filterStateDay = day;
+    this.filterStateCaptureId = captureId;
+    this.filterStateRevision = revision;
+    this.activeFilterState = active;
+  }
+
+  activityPreview(now: Date) {
+    const day = getTehranParts(now).dateIso;
+    const todayBatches = this.filterBatches.filter((b) => b.day === day);
+    let live: Array<Record<string, unknown>> = [];
+    let liveCount = 0;
+    let liveId: string | null = null;
+    let remainingMs = 0;
+    let historyVersion = day;
+
+    const latest = todayBatches[todayBatches.length - 1];
+    if (latest) {
+      historyVersion = `${day}:${latest.id}`;
+      const ageSec = (now.getTime() - latest.matched_at_ms) / 1000;
+      if (ageSec >= 0 && ageSec < LIVE_SECONDS) {
+        liveId = `${day}:${latest.id}`;
+        remainingMs = Math.round((LIVE_SECONDS - ageSec) * 1000);
+        liveCount = latest.events.length;
+        live = latest.events.map((ev) => ({
+          id: ev.id,
+          symbol: ev.symbol,
+          name: ev.name,
+          price: ev.price,
+          matched_at: ev.matched_at,
+          filters: ev.filters.map((f) => f.filter_name),
+        }));
+      }
+    }
+
+    const latestBySymbol = new Map<string, { batchId: number; ev: FilterArrival }>();
+    for (const batch of todayBatches) {
+      for (const ev of batch.events) {
+        latestBySymbol.set(ev.id, { batchId: batch.id, ev });
+      }
+    }
+    const sorted = [...latestBySymbol.values()].sort(
+      (a, b) => b.batchId - a.batchId || a.ev.id.localeCompare(b.ev.id),
+    );
+    const recent = sorted.slice(0, 10).map(({ ev }) => ({
+      id: ev.id,
+      symbol: ev.symbol,
+      name: ev.name,
+      price: ev.price,
+      matched_at: ev.matched_at,
+      filters: ev.filters.map((f) => f.filter_name),
+    }));
+
+    return {
+      live,
+      live_count: liveCount,
+      live_id: liveId,
+      live_remaining_ms: remainingMs,
+      recent,
+      recent_count: sorted.length,
+      history_version: historyVersion,
+    };
+  }
+
+  alertBatches(now: Date) {
+    const day = getTehranParts(now).dateIso;
+    const cutoff = now.getTime() - ALERT_SECONDS * 1000;
+    return this.filterBatches
+      .filter((b) => b.day === day && b.matched_at_ms >= cutoff && b.matched_at_ms <= now.getTime())
+      .map((b) => {
+        const matches = b.events
+          .map((ev) => {
+            const names = ev.filters
+              .map((f) => f.filter_name)
+              .filter((name) => name !== ev.owned_declining_filter);
+            return names.length ? { id: ev.id, symbol: ev.symbol, filters: names } : null;
+          })
+          .filter((x): x is { id: string; symbol: string; filters: string[] } => x !== null);
+        return { id: `${day}:${b.id}`, matches };
+      });
+  }
+
+  dropAlerts(
+    now: Date,
+    holdingIds: string[],
+    report: MarketReport | null,
+    marketEntries: Map<string, MarketEntry>,
+    options: { includeEventId?: boolean; includeDetails?: boolean } = {},
+  ) {
+    if (!holdingIds.length || !report || !captureIsFresh(report, now)) return [];
+    const parts = getTehranParts(now);
+    const wall = parts.timeSeconds;
+    const day = parts.dateIso;
+    const declining = this.settings.filters.find(
+      (r) => r.enabled && r.id === DECLINING_STOCKS_FILTER_ID,
+    )?.name;
+    const alerts: Array<Record<string, unknown>> = [];
+
+    for (const key of holdingIds) {
+      const entry = marketEntries.get(key);
+      if (!entry) continue;
+      const { row, fields, interval, window } = entry;
+      const drop = [interval, window].find((m) => m && m[0] <= -this.settings.drop_pct) ?? null;
+      const age = drop ? quoteAge(row, fields, wall) : null;
+      const validDrop = age !== null && age <= FRESH_SECONDS ? drop : null;
+      const declineId =
+        declining &&
+        this.filterStateDay === day &&
+        this.filterStateCaptureId === report.poll_id &&
+        this.filterStateRevision === this.settings.revision
+          ? this.activeFilterState.get(key)?.owned_decline
+          : undefined;
+
+      if (!validDrop && !declineId) continue;
+      const basis = validDrop ? (validDrop === interval ? 'interval' : 'window') : 'filter';
+      const alert: Record<string, unknown> = {
+        id: key,
+        symbol: row.symbol,
+        change_pct: validDrop ? validDrop[0] : null,
+      };
+      if (options.includeEventId) {
+        alert.event_id = validDrop
+          ? `bourseyar-drop:${row.id}:${day}:${row.source_time}:${basis}`
+          : declineId;
+      }
+      if (declineId) {
+        alert.filter_name = declining;
+        alert.filter_event_id = declineId;
+      }
+      if (options.includeDetails) {
+        alert.basis = basis;
+        alert.direction = 'down';
+        alert.window_seconds = validDrop ? validDrop[1] : null;
+        alert.fall_at = row.source_time;
+        alert.received_at = report.received_at;
+      }
+      alerts.push(alert);
+    }
+    return alerts;
+  }
+}
+
+export class BourseYarRuntime {
+  private readonly readStore: MarketReadStore;
+  private readonly isCollectorActive: () => boolean;
   private report: MarketReport | null = null;
   private rawRows = new Map<string, Record<string, unknown>>();
   private directory = new Map<string, { id: string; symbol: string; name: string }>();
   private symbolStates = new Map<string, SymbolState>();
   private pollCounter = 0;
 
-  private marketEntries = new Map<string, ReturnType<typeof buildMarketEntry>>();
-  private matchCache = new Map<string, string[]>();
-
-  private filterStateDay = '';
-  private filterStateCaptureId = -1;
-  private filterStateRevision = -1;
-  private activeFilterState = new Map<string, Record<string, string>>();
-  private filterBatches: FilterBatch[] = [];
-  private batchCounter = 0;
-
-  private ownedHistory = new Map<string, DailyBar[]>();
-  private ownedIntraday = new Map<string, Array<{ stamp: unknown; price: number; receivedAt: Date }>>();
-
-  private timer: NodeJS.Timeout | null = null;
-  private fetchInProgress = false;
+  private marketEntries = new Map<string, MarketEntry>();
+  private workspaces = new Map<string, UserWorkspace>();
+  private loadingWorkspaces = new Map<string, Promise<UserWorkspace>>();
   private lastRetentionPhase = '';
 
-  start(): void {
-    if (this.timer) return;
-    this.scheduleNext(1000);
+  constructor(readStore: MarketReadStore, isCollectorActive: () => boolean = () => false) {
+    this.readStore = readStore;
+    this.isCollectorActive = isCollectorActive;
+    this.hydrateFromDatabase();
   }
 
-  stop(): void {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
+  private hydrateFromDatabase(): void {
+    for (const item of this.readStore.loadDirectory()) {
+      this.directory.set(item.id, item);
     }
-  }
-
-  private scheduleNext(ms: number): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      void this.tick();
-    }, Math.max(100, ms));
-    this.timer.unref();
-  }
-
-  private async tick(): Promise<void> {
+    const latest = this.readStore.loadLatestCapture();
+    if (!latest) return;
     const now = new Date();
-    this.purgeExpired(now);
-
-    const freshCreds = loadCredentials();
-    if (JSON.stringify(freshCreds) !== JSON.stringify(this.credentials)) {
-      this.credentials = freshCreds;
-      this.budget = new KeyBudgetPool(this.credentials);
-      this.client = null;
-    }
-
+    const nowParts = getTehranParts(now);
+    const capDate = new Date(latest.receivedAtMs);
+    const capParts = getTehranParts(capDate);
     const session = sessionStatus(now);
-    const usage = this.budget.status(now);
-    const interval = pacingSeconds(usage, this.collectionIntervalSeconds);
-
-    if (session.active && interval !== null && !this.fetchInProgress) {
-      if (usage.blocked_by_provider || usage.retry_after_ms > 0) {
-        const waitMs = Math.min(60000, Math.max(100, usage.retry_after_ms + 30));
-        this.scheduleNext(waitMs);
-        return;
-      }
-      try {
-        await this.fetchOnce();
-      } catch {
-        // Keep last successful report on transient upstream failures
-      }
-      this.scheduleNext(Math.max(this.collectionIntervalSeconds, SAFE_INTERVAL) * 1000);
-      return;
+    const sameDayManualAfterPurge = capParts.dateIso === nowParts.dateIso && capParts.timeSeconds >= PURGE_SECONDS;
+    if ((session.retaining_data && capParts.dateIso === nowParts.dateIso) || sameDayManualAfterPurge) {
+      this.ingestCapture(latest.rows, capDate, latest.pollId);
     }
+  }
 
-    this.scheduleNext(30_000);
+  evictUser(uid: string): void {
+    this.workspaces.delete(uid);
   }
 
   private purgeExpired(now: Date): void {
+    if (this.workspaces.size > 50) {
+      const cutoff = now.getTime() - WORKSPACE_IDLE_MS;
+      for (const [uid, ws] of this.workspaces) {
+        if (ws.lastAccessMs < cutoff) this.workspaces.delete(uid);
+      }
+    }
     const session = sessionStatus(now);
     const phase = `${session.date}:${session.retaining_data}`;
     if (phase === this.lastRetentionPhase) return;
@@ -384,35 +685,71 @@ export class BourseYarRuntime {
       this.rawRows.clear();
       this.symbolStates.clear();
       this.marketEntries.clear();
-      this.matchCache.clear();
-      this.filterBatches = [];
-      this.activeFilterState.clear();
-      this.ownedIntraday.clear();
-    }
-  }
-
-  private async fetchOnce(): Promise<void> {
-    if (this.fetchInProgress) return;
-    this.fetchInProgress = true;
-    try {
-      if (!this.client) {
-        this.client = new BrsApiClient(this.budget, this.credentials);
+      for (const ws of this.workspaces.values()) {
+        ws.resetSessionData();
       }
-      const rawList = await this.client.fetchAllSymbols();
-      const receivedAt = new Date();
-      this.ingestCapture(rawList, receivedAt);
-    } finally {
-      this.fetchInProgress = false;
     }
   }
 
-  ingestCapture(rawList: unknown[], receivedAt: Date = new Date()): void {
+  private async ensureWorkspace(uid: string, idToken: string): Promise<UserWorkspace> {
+    const existing = this.workspaces.get(uid);
+    if (existing) {
+      existing.touch();
+      return existing;
+    }
+    const inflight = this.loadingWorkspaces.get(uid);
+    if (inflight) return inflight;
+
+    const loader = (async () => {
+      const persisted = await fetchWorkspaceSettings(uid, idToken);
+      let settings: BourseYarSettings;
+      if (!persisted) {
+        settings = defaultSettings();
+        await commitWorkspaceSettings(uid, idToken, {
+          ownerId: uid,
+          revision: settings.revision,
+          drop_pct: settings.drop_pct,
+          filters: settings.filters,
+          holdings: settings.holdings,
+        });
+      } else {
+        try {
+          settings = validateSettings(persisted);
+        } catch {
+          settings = {
+            ...defaultSettings(),
+            revision: persisted.revision,
+          };
+        }
+      }
+
+      const ws = new UserWorkspace(uid, settings);
+      if (this.report) {
+        ws.recordOwnedBars(this.rawRows, new Date(this.report.received_at_ms));
+        ws.recordActivity(new Date(), this.report, this.marketEntries);
+      }
+      this.workspaces.set(uid, ws);
+      return ws;
+    })();
+
+    this.loadingWorkspaces.set(uid, loader);
+    try {
+      return await loader;
+    } finally {
+      this.loadingWorkspaces.delete(uid);
+    }
+  }
+
+  ingestCapture(rawList: unknown[], receivedAt: Date = new Date(), persistedPollId?: number): void {
+    this.purgeExpired(receivedAt);
     const parts = getTehranParts(receivedAt);
     const day = parts.dateIso;
-    const pollId = ++this.pollCounter;
+    const pollId = typeof persistedPollId === 'number' && persistedPollId > 0
+      ? Math.max(this.pollCounter + 1, persistedPollId)
+      : ++this.pollCounter;
+    this.pollCounter = pollId;
     const observations: Observation[] = [];
     const nextRaw = new Map<string, Record<string, unknown>>();
-    const ownedIds = new Set(this.settings.holdings.filter((h) => h.kind === 'owned').map((h) => h.id));
 
     for (const item of rawList) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
@@ -494,28 +831,6 @@ export class BourseYarRuntime {
         }
       }
 
-      if (ownedIds.has(idStr)) {
-        const bar = dailyBar(raw, receivedAt);
-        if (bar) {
-          const cleanBar = { ...bar };
-          delete cleanBar.source_second;
-          const hist = this.ownedHistory.get(idStr) ?? [];
-          if (hist.length && hist[hist.length - 1].day === day) {
-            hist[hist.length - 1] = cleanBar;
-          } else {
-            hist.push(cleanBar);
-            if (hist.length > HISTORY_DAYS) hist.shift();
-          }
-          this.ownedHistory.set(idStr, hist);
-        }
-        if (price !== null && price > 0) {
-          const intra = this.ownedIntraday.get(idStr) ?? [];
-          intra.push({ stamp: raw.time, price, receivedAt });
-          if (intra.length > 1500) intra.shift();
-          this.ownedIntraday.set(idStr, intra);
-        }
-      }
-
       observations.push({
         id: idStr,
         symbol,
@@ -543,298 +858,27 @@ export class BourseYarRuntime {
       observations,
     };
     this.rebuildMarketEntries();
-    this.recordActivity(receivedAt);
+    for (const ws of this.workspaces.values()) {
+      ws.recordOwnedBars(this.rawRows, receivedAt);
+      ws.recordActivity(receivedAt, this.report, this.marketEntries);
+    }
   }
 
   private rebuildMarketEntries(): void {
     this.marketEntries.clear();
-    this.matchCache.clear();
     if (!this.report) return;
     for (const obs of this.report.observations) {
       const raw = this.rawRows.get(obs.id) ?? {};
       this.marketEntries.set(obs.id, buildMarketEntry(raw, obs));
     }
-  }
-
-  private matchingRules(fields: Record<string, number | string | null>, quoteFresh: boolean): BourseYarFilter[] {
-    const values: Record<string, number | string | null> = {};
-    for (const [k, v] of Object.entries(fields)) {
-      values[k] = expressionValue(v);
+    for (const ws of this.workspaces.values()) {
+      ws.matchCache.clear();
     }
-    const matched: BourseYarFilter[] = [];
-    for (const rule of this.settings.filters) {
-      if (!rule.enabled) continue;
-      const compiled = this.compiled.get(rule.id);
-      if (!compiled || !compiled.nodes.length) continue;
-      if (!quoteFresh && compiled.requiresFreshQuote) continue;
-      const scope = { ...values, ...compiled.parameters };
-      const outcomes = compiled.nodes.map((node) => {
-        const res = evaluate(node, scope);
-        return res === true ? true : res === false ? false : null;
-      });
-      if (combineConditions(outcomes, rule.mode === 'all') === true) {
-        matched.push(rule);
-      }
-    }
-    return matched;
-  }
-
-  private matchedFilterNames(key: string, fields: Record<string, number | string | null>, quoteFresh: boolean): string[] {
-    const cacheKey = `${key}:${quoteFresh ? 1 : 0}`;
-    const cached = this.matchCache.get(cacheKey);
-    if (cached) return cached;
-    const names = this.matchingRules(fields, quoteFresh).map((r) => r.name);
-    this.matchCache.set(cacheKey, names);
-    return names;
-  }
-
-  private recordActivity(now: Date): void {
-    if (!this.report || !captureIsFresh(this.report, now)) return;
-    const parts = getTehranParts(now);
-    const day = parts.dateIso;
-    const captureId = this.report.poll_id;
-    const revision = this.settings.revision;
-
-    if (this.filterStateDay === day && (captureId < this.filterStateCaptureId || (captureId === this.filterStateCaptureId && revision <= this.filterStateRevision))) {
-      return;
-    }
-
-    const previous = this.filterStateDay === day ? this.activeFilterState : new Map<string, Record<string, string>>();
-    const definitions = new Map<string, { signature: string; snapshot: FilterSnapshot }>();
-    for (const rule of this.settings.filters) {
-      if (!rule.enabled) continue;
-      const disabled = new Set(rule.disabled_conditions);
-      const conditions = rule.expressions.filter((_, idx) => !disabled.has(idx));
-      const snapBase = {
-        filter_name: rule.name,
-        mode: rule.mode,
-        conditions,
-        parameters: rule.parameters,
-      };
-      const signature = crypto.createHash('sha256').update(JSON.stringify(snapBase)).digest('hex');
-      let logFields = [...(this.compiled.get(rule.id)?.names ?? [])];
-      if (rule.id === CLASSIC_FILTER_ID) {
-        logFields = [...new Set([...Object.keys(CLASSIC_MATCH_LABELS), ...logFields])];
-      }
-      definitions.set(rule.id, {
-        signature,
-        snapshot: { ...snapBase, filter_id: rule.id, log_fields: logFields },
-      });
-    }
-
-    const active = new Map<string, Record<string, string>>();
-    const arrivals: FilterArrival[] = [];
-    const owned = new Set(this.settings.holdings.filter((h) => h.kind === 'owned').map((h) => h.id));
-    const wall = parts.timeSeconds;
-
-    for (const [key, entry] of this.marketEntries) {
-      const age = quoteAge(entry.row, entry.fields, wall);
-      if (age === null) continue;
-      const arrived: FilterSnapshot[] = [];
-      const symbolState: Record<string, string> = {};
-      for (const rule of this.matchingRules(entry.fields, age <= FRESH_SECONDS)) {
-        const def = definitions.get(rule.id);
-        if (!def) continue;
-        symbolState[rule.id] = def.signature;
-        if (owned.has(key) && rule.id === DECLINING_STOCKS_FILTER_ID) {
-          symbolState.owned_decline =
-            previous.get(key)?.owned_decline || `declining:${day}:${key}:${captureId}:${revision}`;
-        }
-        if (previous.get(key)?.[rule.id] !== def.signature) {
-          arrived.push(def.snapshot);
-        }
-      }
-      if (Object.keys(symbolState).length) active.set(key, symbolState);
-      if (arrived.length) {
-        const matchValues: Record<string, unknown> = {};
-        for (const r of arrived) {
-          for (const field of r.log_fields) {
-            if (Object.hasOwn(entry.fields, field)) matchValues[field] = entry.fields[field];
-          }
-        }
-        const sourceTime = (entry.row.source_time ?? '')
-          .split(':')
-          .map((p) => p.padStart(2, '0'))
-          .join(':');
-        const arrival: FilterArrival = {
-          id: key,
-          symbol: entry.row.symbol,
-          name: entry.row.name,
-          price: entry.row.last_price,
-          matched_at: parts.isoTimestamp,
-          source_time: sourceTime,
-          filters: arrived,
-          match_values: matchValues,
-        };
-        if (owned.has(key)) {
-          const dec = arrived.find((r) => r.filter_id === DECLINING_STOCKS_FILTER_ID);
-          if (dec) arrival.owned_declining_filter = dec.filter_name;
-        }
-        arrivals.push(arrival);
-      }
-    }
-
-    if (arrivals.length) {
-      const batchId = ++this.batchCounter;
-      this.filterBatches.push({
-        id: batchId,
-        day,
-        matched_at: parts.isoTimestamp,
-        matched_at_ms: now.getTime(),
-        events: arrivals.sort((a, b) => a.id.localeCompare(b.id)),
-      });
-      if (this.filterBatches.length > 500) this.filterBatches.shift();
-    }
-    this.filterStateDay = day;
-    this.filterStateCaptureId = captureId;
-    this.filterStateRevision = revision;
-    this.activeFilterState = active;
-  }
-
-  private activityPreview(now: Date) {
-    const day = getTehranParts(now).dateIso;
-    const todayBatches = this.filterBatches.filter((b) => b.day === day);
-    let live: Array<Record<string, unknown>> = [];
-    let liveCount = 0;
-    let liveId: string | null = null;
-    let remainingMs = 0;
-    let historyVersion = day;
-
-    const latest = todayBatches[todayBatches.length - 1];
-    if (latest) {
-      historyVersion = `${day}:${latest.id}`;
-      const ageSec = (now.getTime() - latest.matched_at_ms) / 1000;
-      if (ageSec >= 0 && ageSec < LIVE_SECONDS) {
-        liveId = `${day}:${latest.id}`;
-        remainingMs = Math.round((LIVE_SECONDS - ageSec) * 1000);
-        liveCount = latest.events.length;
-        live = latest.events.map((ev) => ({
-          id: ev.id,
-          symbol: ev.symbol,
-          name: ev.name,
-          price: ev.price,
-          matched_at: ev.matched_at,
-          filters: ev.filters.map((f) => f.filter_name),
-        }));
-      }
-    }
-
-    const latestBySymbol = new Map<string, { batchId: number; ev: FilterArrival }>();
-    for (const batch of todayBatches) {
-      for (const ev of batch.events) {
-        latestBySymbol.set(ev.id, { batchId: batch.id, ev });
-      }
-    }
-    const sorted = [...latestBySymbol.values()].sort(
-      (a, b) => b.batchId - a.batchId || a.ev.id.localeCompare(b.ev.id),
-    );
-    const recent = sorted.slice(0, 10).map(({ ev }) => ({
-      id: ev.id,
-      symbol: ev.symbol,
-      name: ev.name,
-      price: ev.price,
-      matched_at: ev.matched_at,
-      filters: ev.filters.map((f) => f.filter_name),
-    }));
-
-    return {
-      live,
-      live_count: liveCount,
-      live_id: liveId,
-      live_remaining_ms: remainingMs,
-      recent,
-      recent_count: sorted.length,
-      history_version: historyVersion,
-    };
-  }
-
-  private alertBatches(now: Date) {
-    const day = getTehranParts(now).dateIso;
-    const cutoff = now.getTime() - ALERT_SECONDS * 1000;
-    return this.filterBatches
-      .filter((b) => b.day === day && b.matched_at_ms >= cutoff && b.matched_at_ms <= now.getTime())
-      .map((b) => {
-        const matches = b.events
-          .map((ev) => {
-            const names = ev.filters
-              .map((f) => f.filter_name)
-              .filter((name) => name !== ev.owned_declining_filter);
-            return names.length ? { id: ev.id, symbol: ev.symbol, filters: names } : null;
-          })
-          .filter((x): x is { id: string; symbol: string; filters: string[] } => x !== null);
-        return { id: `${day}:${b.id}`, matches };
-      });
-  }
-
-  private dropAlerts(
-    now: Date,
-    holdingIds: string[],
-    options: { includeEventId?: boolean; includeDetails?: boolean } = {},
-  ) {
-    if (!holdingIds.length || !this.report || !captureIsFresh(this.report, now)) return [];
-    const parts = getTehranParts(now);
-    const wall = parts.timeSeconds;
-    const day = parts.dateIso;
-    const declining = this.settings.filters.find(
-      (r) => r.enabled && r.id === DECLINING_STOCKS_FILTER_ID,
-    )?.name;
-    const alerts: Array<Record<string, unknown>> = [];
-
-    for (const key of holdingIds) {
-      const entry = this.marketEntries.get(key);
-      if (!entry) continue;
-      const { row, fields, interval, window } = entry;
-      const drop = [interval, window].find((m) => m && m[0] <= -this.settings.drop_pct) ?? null;
-      const age = drop ? quoteAge(row, fields, wall) : null;
-      const validDrop = age !== null && age <= FRESH_SECONDS ? drop : null;
-      const declineId =
-        declining &&
-        this.filterStateDay === day &&
-        this.filterStateCaptureId === this.report.poll_id &&
-        this.filterStateRevision === this.settings.revision
-          ? this.activeFilterState.get(key)?.owned_decline
-          : undefined;
-
-      if (!validDrop && !declineId) continue;
-      const basis = validDrop ? (validDrop === interval ? 'interval' : 'window') : 'filter';
-      const alert: Record<string, unknown> = {
-        id: key,
-        symbol: row.symbol,
-        change_pct: validDrop ? validDrop[0] : null,
-      };
-      if (options.includeEventId) {
-        alert.event_id = validDrop
-          ? `bourseyar-drop:${row.id}:${day}:${row.source_time}:${basis}`
-          : declineId;
-      }
-      if (declineId) {
-        alert.filter_name = declining;
-        alert.filter_event_id = declineId;
-      }
-      if (options.includeDetails) {
-        alert.basis = basis;
-        alert.direction = 'down';
-        alert.window_seconds = validDrop ? validDrop[1] : null;
-        alert.fall_at = row.source_time;
-        alert.received_at = this.report.received_at;
-      }
-      alerts.push(alert);
-    }
-    return alerts;
-  }
-
-  setCollectionInterval(intervalSeconds: number): { interval_seconds: number } {
-    const min = Math.ceil(SAFE_INTERVAL);
-    if (!Number.isInteger(intervalSeconds) || intervalSeconds < min || intervalSeconds > 86400) {
-      throw new ValidationError(`فاصلهٔ دریافت باید عدد صحیح بین ${min} و ۸۶٬۴۰۰ ثانیه باشد.`);
-    }
-    this.collectionIntervalSeconds = intervalSeconds;
-    return { interval_seconds: this.collectionIntervalSeconds };
   }
 
   symbols(query: string) {
     const q = normalize(query);
-    if (!q || !this.report) return [];
+    if (!q || !this.directory.size) return [];
     const found: Array<{ rank: number; symbol: string; id: string; item: { id: string; symbol: string; name: string } }> = [];
     for (const item of this.directory.values()) {
       const sym = normalize(item.symbol);
@@ -849,18 +893,19 @@ export class BourseYarRuntime {
     return found.slice(0, 15).map((x) => x.item);
   }
 
-  save(rawSettings: unknown) {
+  async save(uid: string, idToken: string, rawSettings: unknown) {
+    const ws = await this.ensureWorkspace(uid, idToken);
     let validated: BourseYarSettings;
     try {
       validated = validateSettings(rawSettings);
     } catch (err) {
       throw new ValidationError(err instanceof Error ? err.message : String(err));
     }
-    if (validated.revision !== this.settings.revision) {
+    if (validated.revision !== ws.settings.revision) {
       throw new RevisionConflictError('تنظیمات تغییر کرده است؛ صفحه را تازه کنید و دوباره ذخیره کنید.');
     }
     const compiled = compileRules(validated);
-    const previous = new Map(this.settings.holdings.map((h) => [h.id, h]));
+    const previous = new Map(ws.settings.holdings.map((h) => [h.id, h]));
     const seen = new Set<string>();
     const holdings = validated.holdings.map((item) => {
       const key = normalize(item.id);
@@ -887,29 +932,37 @@ export class BourseYarRuntime {
       };
     });
 
-    this.settings = {
+    const nextSettings: BourseYarSettings = {
       ...validated,
       holdings,
       revision: validated.revision + 1,
     };
-    this.compiled = compiled;
-    this.matchCache.clear();
-    this.recordActivity(new Date());
-    return this.result();
+
+    await commitWorkspaceSettings(uid, idToken, ws.persistedPayload(nextSettings));
+
+    ws.settings = nextSettings;
+    ws.compiled = compiled;
+    ws.matchCache.clear();
+    if (this.report) {
+      ws.recordOwnedBars(this.rawRows, new Date(this.report.received_at_ms));
+    }
+    ws.recordActivity(new Date(), this.report, this.marketEntries);
+    return this.buildResultForWorkspace(ws);
   }
 
-  notifications() {
+  async notifications(uid: string, idToken: string) {
+    const ws = await this.ensureWorkspace(uid, idToken);
     const now = new Date();
     this.purgeExpired(now);
-    this.recordActivity(now);
+    ws.recordActivity(now, this.report, this.marketEntries);
     const parts = getTehranParts(now);
     const marketOpen = parts.timeSeconds >= OPEN_SECONDS && parts.timeSeconds < CLOSE_SECONDS;
-    const batches = marketOpen ? this.alertBatches(now) : [];
+    const batches = marketOpen ? ws.alertBatches(now) : [];
     const fresh = captureIsFresh(this.report, now);
     if (!fresh && !batches.length) {
       return { filter_activity: null, alerts: [] };
     }
-    const preview = this.activityPreview(now);
+    const preview = ws.activityPreview(now);
     return {
       filter_activity: {
         live: preview.live,
@@ -917,24 +970,27 @@ export class BourseYarRuntime {
         live_id: preview.live_id,
         alert_batches: batches,
       },
-      alerts: this.dropAlerts(
+      alerts: ws.dropAlerts(
         now,
-        this.settings.holdings.map((h) => h.id),
+        ws.settings.holdings.map((h) => h.id),
+        this.report,
+        this.marketEntries,
         { includeEventId: true },
       ),
     };
   }
 
-  filterHistory() {
+  async filterHistory(uid: string, idToken: string) {
+    const ws = await this.ensureWorkspace(uid, idToken);
     const now = new Date();
     this.purgeExpired(now);
-    this.recordActivity(now);
+    ws.recordActivity(now, this.report, this.marketEntries);
     const parts = getTehranParts(now);
     const day = parts.dateIso;
     const retaining = parts.timeSeconds >= OPEN_SECONDS && parts.timeSeconds < PURGE_SECONDS;
     const items: Array<Record<string, unknown>> = [];
     if (retaining) {
-      const batches = this.filterBatches.filter((b) => b.day === day).slice().reverse();
+      const batches = ws.filterBatches.filter((b) => b.day === day).slice().reverse();
       for (const batch of batches) {
         for (const ev of batch.events) {
           for (const rule of ev.filters) {
@@ -957,18 +1013,24 @@ export class BourseYarRuntime {
     return {
       date: day,
       items,
-      alerts: this.dropAlerts(now, this.settings.holdings.map((h) => h.id)),
+      alerts: ws.dropAlerts(
+        now,
+        ws.settings.holdings.map((h) => h.id),
+        this.report,
+        this.marketEntries,
+      ),
     };
   }
 
-  filterMatchLog(filterId?: string | null) {
+  async filterMatchLog(uid: string, idToken: string, filterId?: string | null) {
+    const ws = await this.ensureWorkspace(uid, idToken);
     const now = new Date();
     this.purgeExpired(now);
-    this.recordActivity(now);
+    ws.recordActivity(now, this.report, this.marketEntries);
     const parts = getTehranParts(now);
     const day = parts.dateIso;
-    const filtersMap = new Map(this.settings.filters.map((r) => [r.id, r]));
-    const rule = filtersMap.get(filterId || CLASSIC_FILTER_ID) ?? this.settings.filters[0] ?? null;
+    const filtersMap = new Map(ws.settings.filters.map((r) => [r.id, r]));
+    const rule = filtersMap.get(filterId || CLASSIC_FILTER_ID) ?? ws.settings.filters[0] ?? null;
     const selection = rule ? { id: rule.id, name: rule.name } : null;
     const items: Array<{ symbol: string; name: string; matched_at: string; source_time: string; values: Record<string, unknown> }> = [];
     const fieldSet = new Set<string>();
@@ -977,7 +1039,7 @@ export class BourseYarRuntime {
       const includeParams = Boolean(filterId);
       const retaining = parts.timeSeconds >= OPEN_SECONDS && parts.timeSeconds < PURGE_SECONDS;
       if (retaining) {
-        const batches = this.filterBatches.filter((b) => b.day === day).slice().reverse();
+        const batches = ws.filterBatches.filter((b) => b.day === day).slice().reverse();
         for (const batch of batches) {
           for (const ev of batch.events) {
             const matchedRule = ev.filters.find((f) => f.filter_id === rule.id);
@@ -1003,7 +1065,7 @@ export class BourseYarRuntime {
       if (rule.id === CLASSIC_FILTER_ID) {
         for (const f of Object.keys(CLASSIC_MATCH_LABELS)) fieldSet.add(f);
       }
-      for (const name of this.compiled.get(rule.id)?.names ?? []) {
+      for (const name of ws.compiled.get(rule.id)?.names ?? []) {
         if (includeParams || !Object.hasOwn(rule.parameters, name)) fieldSet.add(name);
       }
       for (const item of items) {
@@ -1013,18 +1075,24 @@ export class BourseYarRuntime {
 
     return {
       date: day,
-      filters: this.settings.filters.map((r) => ({ id: r.id, name: r.name })),
+      filters: ws.settings.filters.map((r) => ({ id: r.id, name: r.name })),
       filter: selection,
       columns: [...fieldSet].map((field) => ({ field, label: MATCH_LOG_LABELS[field] ?? 'پارامتر' })),
       items,
-      alerts: this.dropAlerts(now, this.settings.holdings.map((h) => h.id)),
+      alerts: ws.dropAlerts(
+        now,
+        ws.settings.holdings.map((h) => h.id),
+        this.report,
+        this.marketEntries,
+      ),
     };
   }
 
-  ownedStocks() {
+  async ownedStocks(uid: string, idToken: string) {
+    const ws = await this.ensureWorkspace(uid, idToken);
     const now = new Date();
     this.purgeExpired(now);
-    const owned = this.settings.holdings.filter((h) => h.kind === 'owned');
+    const owned = ws.settings.holdings.filter((h) => h.kind === 'owned');
     const prices = new Map((this.report?.observations ?? []).map((obs) => [obs.id, obs]));
     const items = owned.map((holding) => {
       const obs = prices.get(holding.id);
@@ -1040,22 +1108,28 @@ export class BourseYarRuntime {
     });
     return {
       received_at: this.report?.received_at ?? null,
-      revision: this.settings.revision,
+      revision: ws.settings.revision,
       items,
-      alerts: this.dropAlerts(now, owned.map((h) => h.id)),
+      alerts: ws.dropAlerts(
+        now,
+        owned.map((h) => h.id),
+        this.report,
+        this.marketEntries,
+      ),
     };
   }
 
-  ownedStock(symbolId: string) {
-    const holding = this.settings.holdings.find((h) => h.id === symbolId && h.kind === 'owned');
+  async ownedStock(uid: string, idToken: string, symbolId: string) {
+    const ws = await this.ensureWorkspace(uid, idToken);
+    const holding = ws.settings.holdings.find((h) => h.id === symbolId && h.kind === 'owned');
     if (!holding) {
       throw new NotFoundError('این نماد در فهرست سهم‌های خریداری‌شده نیست.');
     }
     const now = new Date();
     const today = getTehranParts(now).dateIso;
     const raw = this.rawRows.get(symbolId) ?? null;
-    const history = [...(this.ownedHistory.get(symbolId) ?? [])];
-    const intraday = intradayBars(this.ownedIntraday.get(symbolId) ?? []);
+    const history = this.readStore.loadSymbolHistory(symbolId);
+    const intraday = intradayBars(ws.ownedIntraday.get(symbolId) ?? []);
 
     if (raw && this.report) {
       const bar = dailyBar(raw, new Date(this.report.received_at_ms));
@@ -1079,24 +1153,36 @@ export class BourseYarRuntime {
     };
   }
 
-  saveOwnedNote(symbolId: string, note: string) {
+  async saveOwnedNote(uid: string, idToken: string, symbolId: string, note: string) {
+    const ws = await this.ensureWorkspace(uid, idToken);
     if (typeof note !== 'string' || note.length > 1000) {
       throw new ValidationError('یادداشت حداکثر ۱۰۰۰ نویسه است.');
     }
-    const idx = this.settings.holdings.findIndex((h) => h.id === symbolId && h.kind === 'owned');
+    const idx = ws.settings.holdings.findIndex((h) => h.id === symbolId && h.kind === 'owned');
     if (idx === -1) {
       throw new NotFoundError('این نماد در فهرست سهم‌های خریداری‌شده نیست.');
     }
-    const holdings = [...this.settings.holdings];
+    const holdings = [...ws.settings.holdings];
     holdings[idx] = { ...holdings[idx], note };
-    this.settings = { ...this.settings, holdings, revision: this.settings.revision + 1 };
+    const nextSettings: BourseYarSettings = {
+      ...ws.settings,
+      holdings,
+      revision: ws.settings.revision + 1,
+    };
+    await commitWorkspaceSettings(uid, idToken, ws.persistedPayload(nextSettings));
+    ws.settings = nextSettings;
     return { note };
   }
 
-  result() {
+  async result(uid: string, idToken: string) {
+    const ws = await this.ensureWorkspace(uid, idToken);
+    return this.buildResultForWorkspace(ws);
+  }
+
+  private buildResultForWorkspace(ws: UserWorkspace) {
     const now = new Date();
     this.purgeExpired(now);
-    this.recordActivity(now);
+    ws.recordActivity(now, this.report, this.marketEntries);
     const parts = getTehranParts(now);
     const marketOpen = parts.timeSeconds >= OPEN_SECONDS && parts.timeSeconds < CLOSE_SECONDS;
     const fresh = captureIsFresh(this.report, now);
@@ -1107,14 +1193,14 @@ export class BourseYarRuntime {
     const recommendations: MarketRow[] = [];
     const filterMatches: MarketRow[] = [];
     const current = new Map<string, MarketRow>();
-    const tracked = new Map(this.settings.holdings.map((h) => [h.id, h.kind]));
+    const tracked = new Map(ws.settings.holdings.map((h) => [h.id, h.kind]));
 
     for (const [key, entry] of this.marketEntries) {
       const row: MarketRow = { ...entry.row, filters: [] };
       const age = fresh ? quoteAge(row, entry.fields, wall) : null;
       const usable = age !== null && age <= FRESH_SECONDS;
       row.fresh = usable;
-      const matches = age !== null ? this.matchedFilterNames(key, entry.fields, usable) : [];
+      const matches = age !== null ? ws.matchedFilterNames(key, entry.fields, usable) : [];
       row.filters = matches;
 
       if (tracked.has(key)) {
@@ -1143,7 +1229,7 @@ export class BourseYarRuntime {
       current.set(key, row);
     }
 
-    const holdings: MarketRow[] = this.settings.holdings.map((item) => {
+    const holdings: MarketRow[] = ws.settings.holdings.map((item) => {
       const live = current.get(item.id);
       if (live) return live;
       const dir = this.directory.get(item.id);
@@ -1182,26 +1268,26 @@ export class BourseYarRuntime {
     recommendations.sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol) || a.id.localeCompare(b.id));
     filterMatches.sort((a, b) => a.symbol.localeCompare(b.symbol) || a.id.localeCompare(b.id));
 
-    const alerts = this.dropAlerts(
+    const alerts = ws.dropAlerts(
       now,
-      this.settings.holdings.map((h) => h.id),
+      ws.settings.holdings.map((h) => h.id),
+      this.report,
+      this.marketEntries,
       { includeEventId: true, includeDetails: true },
     ).map((item) => ({ ...(current.get(String(item.id)) ?? {}), ...item }));
 
     alerts.sort((a, b) => {
       const aNull = a.change_pct === null || a.change_pct === undefined ? 1 : 0;
       const bNull = b.change_pct === null || b.change_pct === undefined ? 1 : 0;
-      return aNull - bNull || (Number(a.change_pct ?? 0) - Number(b.change_pct ?? 0));
+      return aNull - bNull || Number(a.change_pct ?? 0) - Number(b.change_pct ?? 0);
     });
 
-    const usage = this.budget.status(now);
-
     return {
-      settings: this.settings,
+      settings: ws.settings,
       new_filter_template: classicFilter(),
       filter_presets: [decliningStocksFilter()],
-      collection_interval_seconds: this.collectionIntervalSeconds,
       settings_warning: null,
+      collector_active: this.isCollectorActive(),
       poll_id: this.report?.poll_id ?? null,
       received_at: this.report?.received_at ?? null,
       market_open: marketOpen,
@@ -1213,13 +1299,8 @@ export class BourseYarRuntime {
       alerts,
       holdings,
       filter_activity: {
-        ...this.activityPreview(now),
-        alert_batches: marketOpen ? this.alertBatches(now) : [],
-      },
-      usage: {
-        used_this_session: usage.used_this_session,
-        session_target: usage.session_target,
-        remaining: usage.session_remaining,
+        ...ws.activityPreview(now),
+        alert_batches: marketOpen ? ws.alertBatches(now) : [],
       },
     };
   }

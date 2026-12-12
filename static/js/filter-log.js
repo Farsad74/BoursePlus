@@ -1,4 +1,5 @@
 import {monitorAlertNotifications} from './alert-notifications.js';
+import {authFetch, requireActiveSession} from './firebase-client.js';
 
 const refresh = document.getElementById('filter-log-refresh');
 const status = document.getElementById('filter-log-status');
@@ -97,11 +98,7 @@ async function load(changed = false) {
   }
   refresh.disabled = true;
   try {
-    const response = await fetch(`${endpoint}?filter_id=${encodeURIComponent(selected)}`, {signal: controller.signal});
-    if (response.status === 401) {
-      window.location.replace('/login');
-      return;
-    }
+    const response = await authFetch(`${endpoint}?filter_id=${encodeURIComponent(selected)}`, {signal: controller.signal});
     if (!response.ok) throw new Error('Filter log request failed');
     const log = await response.json();
     if (pending === controller) {
@@ -119,13 +116,34 @@ async function load(changed = false) {
   }
 }
 
-choice.addEventListener('change', () => {
-  selected = choice.value;
-  const url = new URL(location.href);
-  url.searchParams.set('filter_id', selected);
-  history.replaceState(null, '', url);
-  load(true);
+download.addEventListener('click', async (event) => {
+  event.preventDefault();
+  try {
+    const resp = await authFetch(`${endpoint}.csv?filter_id=${encodeURIComponent(selected)}`);
+    if (!resp.ok) throw new Error('CSV download failed');
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `bourseyar-filter-log-${selected || 'all'}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch {
+    status.textContent = 'دانلود فایل CSV ممکن نشد.';
+  }
 });
-refresh.addEventListener('click', () => load());
-load();
-setInterval(() => { if (notifications.soundEnabled) load(); }, 10000);
+
+requireActiveSession().then(() => {
+  choice.addEventListener('change', () => {
+    selected = choice.value;
+    const url = new URL(location.href);
+    url.searchParams.set('filter_id', selected);
+    history.replaceState(null, '', url);
+    load(true);
+  });
+  refresh.addEventListener('click', () => load());
+  load();
+  setInterval(() => { if (notifications.soundEnabled) load(); }, 10000);
+}).catch(() => {});

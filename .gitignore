@@ -1,6 +1,9 @@
 /.env
 /node_modules/
 /data/
+*.db
+*.db-wal
+*.db-shm
 /build/
 /dist/
 /bourseyar-filter-log-*.csv

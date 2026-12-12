@@ -16,6 +16,70 @@ export class BudgetBlocked extends Error {
   }
 }
 
+const VALID_LABEL_RE = /^(primary|secondary|backup_[1-9][0-9]?)$/;
+
+export function isValidKeyLabel(label: string): boolean {
+  return VALID_LABEL_RE.test(label);
+}
+
+export function envVarForKeyLabel(label: string): string | null {
+  if (label === 'primary') return 'BRS_API_KEY';
+  if (label === 'secondary') return 'BRS_API_KEY_SECONDARY';
+  const m = /^backup_([1-9][0-9]?)$/.exec(label);
+  return m ? `BRS_API_KEY_BACKUP_${m[1]}` : null;
+}
+
+export function maskApiKey(key: string): string {
+  const clean = key.trim();
+  if (clean.length <= 8) return '••••••••';
+  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+}
+
+function isBlockedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host === '0.0.0.0' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
+export function validateCollectorUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 500) {
+    throw new Error('آدرس سرویس API معتبر نیست.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('فرمت آدرس URL سرویس API معتبر نیست.');
+  }
+  if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+    throw new Error('آدرس سرویس API باید HTTPS و بدون نام کاربری یا رمز در URL باشد.');
+  }
+  if (isBlockedHost(parsed.hostname)) {
+    throw new Error('آدرس میزبان داخلی یا محلی برای فراخوانی API مجاز نیست.');
+  }
+  parsed.searchParams.delete('key');
+  parsed.searchParams.delete('type');
+  return parsed.toString();
+}
+
 export function loadCredentials(env: Record<string, string | undefined> = process.env): Record<string, string> {
   const names: Array<[string, string]> = [
     ['primary', 'BRS_API_KEY'],
@@ -42,6 +106,17 @@ export function loadCredentials(env: Record<string, string | undefined> = proces
     }
   }
   return credentials;
+}
+
+export function orderCredentialLabels(
+  credentials: Record<string, string>,
+  activeKeyLabel = 'primary',
+): string[] {
+  const labels = Object.keys(credentials).slice(0, KeyBudgetPool.MAX_KEYS);
+  if (activeKeyLabel && labels.includes(activeKeyLabel)) {
+    return [activeKeyLabel, ...labels.filter((l) => l !== activeKeyLabel)];
+  }
+  return labels;
 }
 
 export function keyErrorStatus(rawText: string): number | null {
@@ -80,10 +155,17 @@ export function keyErrorStatus(rawText: string): number | null {
   return null;
 }
 
+export interface KeyBudgetOptions {
+  activeKeyLabel?: string;
+  primaryCapacity?: number;
+  backupCapacity?: number;
+  sessionTarget?: number;
+}
+
 export class KeyBudgetPool {
   static readonly PRIMARY_CAPACITY = 2000;
   static readonly KEY_CAPACITY = 100;
-  static readonly MAX_KEYS = 10;
+  static readonly MAX_KEYS = 20;
   readonly MIN_INTERVAL = SAFE_INTERVAL;
 
   private readonly requests = new Map<string, number[]>();
@@ -92,10 +174,31 @@ export class KeyBudgetPool {
   private providerBlockedUntil = 0;
   private lastRequestAt = 0;
 
-  constructor(private readonly credentials: Record<string, string>) {}
+  private activeKeyLabel: string;
+  private primaryCapacity: number;
+  private backupCapacity: number;
+  private sessionTarget: number;
+
+  constructor(
+    private credentials: Record<string, string>,
+    options: KeyBudgetOptions = {},
+  ) {
+    this.activeKeyLabel = options.activeKeyLabel ?? 'primary';
+    this.primaryCapacity = options.primaryCapacity ?? KeyBudgetPool.PRIMARY_CAPACITY;
+    this.backupCapacity = options.backupCapacity ?? KeyBudgetPool.KEY_CAPACITY;
+    this.sessionTarget = options.sessionTarget ?? SESSION_REQUEST_TARGET;
+  }
+
+  updateConfig(credentials: Record<string, string>, options: KeyBudgetOptions = {}): void {
+    this.credentials = { ...credentials };
+    if (options.activeKeyLabel !== undefined) this.activeKeyLabel = options.activeKeyLabel;
+    if (options.primaryCapacity !== undefined) this.primaryCapacity = options.primaryCapacity;
+    if (options.backupCapacity !== undefined) this.backupCapacity = options.backupCapacity;
+    if (options.sessionTarget !== undefined) this.sessionTarget = options.sessionTarget;
+  }
 
   private capacityFor(label: string): number {
-    return label === 'primary' ? KeyBudgetPool.PRIMARY_CAPACITY : KeyBudgetPool.KEY_CAPACITY;
+    return label === 'primary' ? this.primaryCapacity : this.backupCapacity;
   }
 
   private prune(nowSec: number): void {
@@ -108,11 +211,31 @@ export class KeyBudgetPool {
     }
   }
 
+  keyDetails(now: Date = new Date()) {
+    const nowSec = now.getTime() / 1000;
+    this.prune(nowSec);
+    const ordered = orderCredentialLabels(this.credentials, this.activeKeyLabel);
+    return ordered.map((label, index) => {
+      const cap = this.capacityFor(label);
+      const used = (this.requests.get(label) ?? []).length;
+      const blockedSec = Math.max(0, Math.ceil((this.blockedUntil.get(label) ?? 0) - nowSec));
+      return {
+        label,
+        masked: maskApiKey(this.credentials[label] ?? ''),
+        is_active: index === 0,
+        capacity: cap,
+        used_24h: used,
+        remaining_24h: blockedSec > 0 ? 0 : Math.max(0, cap - used),
+        blocked_seconds: blockedSec,
+      };
+    });
+  }
+
   status(now: Date = new Date()) {
     const nowSec = now.getTime() / 1000;
     this.prune(nowSec);
     const session = sessionStatus(now);
-    const labels = Object.keys(this.credentials).slice(0, KeyBudgetPool.MAX_KEYS);
+    const labels = orderCredentialLabels(this.credentials, this.activeKeyLabel);
     let totalCapacity = 0;
     let totalRemaining = 0;
 
@@ -125,7 +248,7 @@ export class KeyBudgetPool {
     }
 
     const usedSession = this.sessionUsage.get(session.date) ?? 0;
-    const sessionRemaining = Math.max(0, SESSION_REQUEST_TARGET - usedSession);
+    const sessionRemaining = Math.max(0, this.sessionTarget - usedSession);
     const blockedByProvider = this.providerBlockedUntil > nowSec;
     const spacingRemainingMs = Math.max(0, Math.ceil((this.lastRequestAt + this.MIN_INTERVAL - nowSec) * 1000));
     const providerWaitSec = blockedByProvider ? Math.ceil(this.providerBlockedUntil - nowSec) : 0;
@@ -136,7 +259,7 @@ export class KeyBudgetPool {
       daily_budget: totalCapacity,
       remaining: totalRemaining,
       used_this_session: usedSession,
-      session_target: SESSION_REQUEST_TARGET,
+      session_target: this.sessionTarget,
       session_remaining: sessionRemaining,
       blocked_by_provider: blockedByProvider,
       retry_after: blockedByProvider ? providerWaitSec : Math.ceil(spacingRemainingMs / 1000),
@@ -147,7 +270,7 @@ export class KeyBudgetPool {
   reserveKey(now: Date = new Date()): string {
     const nowSec = now.getTime() / 1000;
     this.prune(nowSec);
-    const labels = Object.keys(this.credentials).slice(0, KeyBudgetPool.MAX_KEYS);
+    const labels = orderCredentialLabels(this.credentials, this.activeKeyLabel);
     if (!labels.length) {
       throw new BudgetBlocked('کلید API تنظیم نشده است.', 60, true);
     }
@@ -156,7 +279,7 @@ export class KeyBudgetPool {
     }
     const session = sessionStatus(now);
     const usedSession = this.sessionUsage.get(session.date) ?? 0;
-    if (usedSession >= SESSION_REQUEST_TARGET) {
+    if (usedSession >= this.sessionTarget) {
       throw new BudgetBlocked('سقف درخواست این جلسه تکمیل شده است.', 60);
     }
     for (const label of labels) {
@@ -178,37 +301,42 @@ export class KeyBudgetPool {
     this.blockedUntil.set(label, Date.now() / 1000 + seconds);
   }
 
+  unblockAllKeys(): void {
+    this.blockedUntil.clear();
+    this.providerBlockedUntil = 0;
+  }
+
   defer(seconds: number): void {
     this.providerBlockedUntil = Math.max(this.providerBlockedUntil, Date.now() / 1000 + seconds);
   }
 }
 
+export interface BrsApiClientOptions {
+  apiUrl?: string;
+  activeKeyLabel?: string;
+  timeoutMs?: number;
+}
+
 export class BrsApiClient {
   private readonly baseUrl: string;
   private readonly keys: Record<string, string>;
+  private readonly activeKeyLabel: string;
+  private readonly timeoutMs: number;
 
   constructor(
     private readonly budget: KeyBudgetPool,
     credentials?: Record<string, string>,
+    options: BrsApiClientOptions = {},
   ) {
     this.keys = credentials ?? loadCredentials();
-    const rawUrl = (process.env.BRS_API_URL || 'https://api.brsapi.ir/Tsetmc/AllSymbols.php?type=1').trim();
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      throw new Error('Set valid BRS_API_URL in environment.');
-    }
-    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
-      throw new Error('BRS_API_URL must be an HTTPS URL without embedded credentials.');
-    }
-    parsed.searchParams.delete('key');
-    parsed.searchParams.delete('type');
-    this.baseUrl = parsed.toString();
+    this.activeKeyLabel = options.activeKeyLabel ?? 'primary';
+    this.timeoutMs = options.timeoutMs ?? 20000;
+    const rawUrl = (options.apiUrl || process.env.BRS_API_URL || 'https://api.brsapi.ir/Tsetmc/AllSymbols.php?type=1').trim();
+    this.baseUrl = validateCollectorUrl(rawUrl);
   }
 
   async fetchAllSymbols(): Promise<unknown[]> {
-    const labels = Object.keys(this.keys);
+    const labels = orderCredentialLabels(this.keys, this.activeKeyLabel);
     if (!labels.length) {
       throw new BudgetBlocked('کلید API تنظیم نشده است.', 60, true);
     }
@@ -232,7 +360,7 @@ export class BrsApiClient {
         const res = await fetch(url.toString(), {
           method: 'GET',
           redirect: 'manual',
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(this.timeoutMs),
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
             Accept: 'application/json',

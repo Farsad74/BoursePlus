@@ -1,148 +1,132 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 
-export const LOCAL_COOKIE = 'bourseyar_session';
-export const LOGGED_OUT_COOKIE = 'bourseyar_logged_out';
-const SESSION_SECONDS = 8 * 60 * 60;
-const ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}\.[0-9a-f]{64}$/;
+export const BOOTSTRAP_ADMIN_EMAIL = 'farsad.zamani@gmail.com';
+const CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const UID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
-export class AuthStore {
-  private readonly sessions = new Map<string, number>();
-  private readonly attempts = new Map<string, number[]>();
-  private readonly sessionKey = crypto.randomBytes(32);
-  private readonly adminUser: string;
-  private readonly adminPassword: string;
-
-  constructor() {
-    this.adminUser = (process.env.BOURSEYAR_ADMIN_USER || 'admin').trim() || 'admin';
-    this.adminPassword = process.env.BOURSEYAR_ADMIN_PASSWORD || 'admin12345678';
-  }
-
-  private sign(token: string): string {
-    return crypto.createHmac('sha256', this.sessionKey).update(token).digest('hex');
-  }
-
-  private hashToken(token: string): string {
-    return crypto.createHash('sha256').update(token).digest('hex');
-  }
-
-  accepts(username: string, password: string): boolean {
-    const uA = Buffer.from(username, 'utf8');
-    const uB = Buffer.from(this.adminUser, 'utf8');
-    const pA = Buffer.from(password, 'utf8');
-    const pB = Buffer.from(this.adminPassword, 'utf8');
-    const userOk = uA.length === uB.length && crypto.timingSafeEqual(uA, uB);
-    const passOk = pA.length === pB.length && crypto.timingSafeEqual(pA, pB);
-    return userOk && passOk;
-  }
-
-  reserveAttempt(client: string): boolean {
-    const now = Date.now();
-    const cutoff = now - ATTEMPT_WINDOW_MS;
-    let total = 0;
-    for (const [k, list] of this.attempts) {
-      const fresh = list.filter((ts) => ts > cutoff);
-      if (fresh.length) {
-        this.attempts.set(k, fresh);
-        total += fresh.length;
-      } else {
-        this.attempts.delete(k);
-      }
-    }
-    const localList = this.attempts.get(client) ?? [];
-    if (total >= 60 || localList.length >= 8) return false;
-    localList.push(now);
-    this.attempts.set(client, localList);
-    return true;
-  }
-
-  startSession(client: string, previousCookie?: string): string {
-    const now = Date.now();
-    for (const [hash, expires] of this.sessions) {
-      if (expires <= now) this.sessions.delete(hash);
-    }
-    if (previousCookie) {
-      const prev = this.signedToken(previousCookie);
-      if (prev) this.sessions.delete(this.hashToken(prev));
-    }
-    const token = crypto.randomBytes(32).toString('base64url');
-    this.sessions.set(this.hashToken(token), now + SESSION_SECONDS * 1000);
-    this.attempts.delete(client);
-    return `${token}.${this.sign(token)}`;
-  }
-
-  signedToken(cookie?: string): string | null {
-    if (!cookie || !TOKEN_PATTERN.test(cookie)) return null;
-    const [token, sig] = cookie.split('.');
-    const expected = this.sign(token);
-    const a = Buffer.from(sig, 'hex');
-    const b = Buffer.from(expected, 'hex');
-    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return token;
-    return null;
-  }
-
-  authenticated(cookie?: string): boolean {
-    const token = this.signedToken(cookie);
-    if (!token) return false;
-    const expires = this.sessions.get(this.hashToken(token));
-    if (!expires || expires <= Date.now()) {
-      this.sessions.delete(this.hashToken(token));
-      return false;
-    }
-    return true;
-  }
-
-  logout(cookie?: string): void {
-    const token = this.signedToken(cookie);
-    if (token) this.sessions.delete(this.hashToken(token));
-  }
+export interface FirebaseAppletConfig {
+  projectId: string;
+  appId: string;
+  apiKey: string;
+  authDomain: string;
+  firestoreDatabaseId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  measurementId?: string;
+  oAuthClientId?: string;
+  recaptchaSiteKey?: string;
 }
 
-export function authMiddleware(auth: AuthStore) {
-  return (req: Request, res: Response, next: NextFunction) => {
+export interface VerifiedFirebaseUser {
+  uid: string;
+  email: string;
+  name: string;
+  idToken: string;
+}
+
+let cachedConfig: FirebaseAppletConfig | null = null;
+let cachedCerts: Record<string, string> = {};
+let certsExpiresAt = 0;
+
+export function loadFirebaseConfig(): FirebaseAppletConfig {
+  if (cachedConfig) return cachedConfig;
+  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  const raw = fs.readFileSync(configPath, 'utf8');
+  cachedConfig = JSON.parse(raw) as FirebaseAppletConfig;
+  return cachedConfig;
+}
+
+function decodeJwtPart<T>(segment: string): T {
+  const json = Buffer.from(segment, 'base64url').toString('utf8');
+  return JSON.parse(json) as T;
+}
+
+async function fetchPublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (now < certsExpiresAt && Object.keys(cachedCerts).length > 0) {
+    return cachedCerts;
+  }
+  const resp = await fetch(CERTS_URL, { signal: AbortSignal.timeout(8000) });
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch Firebase public certs: HTTP ${resp.status}`);
+  }
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/.exec(cacheControl);
+  const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
+  cachedCerts = (await resp.json()) as Record<string, string>;
+  certsExpiresAt = Date.now() + Math.max(60, Math.min(maxAgeSec, 86400)) * 1000;
+  return cachedCerts;
+}
+
+export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseUser> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Invalid token format.');
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeJwtPart<{ alg?: string; kid?: string }>(headerB64);
+  const payload = decodeJwtPart<Record<string, unknown>>(payloadB64);
+
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Unsupported token header.');
+  }
+
+  let certs = await fetchPublicCerts();
+  let cert = certs[header.kid];
+  if (!cert) {
+    certsExpiresAt = 0;
+    certs = await fetchPublicCerts();
+    cert = certs[header.kid];
+  }
+  if (!cert) {
+    throw new Error('Unknown signing key.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signature = Buffer.from(sigB64, 'base64url');
+  if (!verifier.verify(cert, signature)) {
+    throw new Error('Invalid token signature.');
+  }
+
+  const { projectId } = loadFirebaseConfig();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+  const iat = typeof payload.iat === 'number' ? payload.iat : 0;
+  const authTime = typeof payload.auth_time === 'number' ? payload.auth_time : 0;
+  const aud = payload.aud;
+  const iss = payload.iss;
+  const sub = typeof payload.sub === 'string' ? payload.sub : '';
+  const email = typeof payload.email === 'string' ? payload.email : '';
+  const emailVerified = payload.email_verified === true;
+  const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+
+  if (exp <= nowSec) throw new Error('Token expired.');
+  if (iat > nowSec + 300 || authTime > nowSec + 300) throw new Error('Token issued in the future.');
+  if (aud !== projectId) throw new Error('Invalid token audience.');
+  if (iss !== `https://securetoken.google.com/${projectId}`) throw new Error('Invalid token issuer.');
+  if (!UID_PATTERN.test(sub)) throw new Error('Invalid subject.');
+  if (!emailVerified || !email) throw new Error('Verified email required.');
+
+  return { uid: sub, email, name, idToken };
+}
+
+export function extractBearerToken(req: Request): string | null {
+  const authz = req.headers.authorization;
+  if (!authz || typeof authz !== 'string') return null;
+  const match = /^Bearer\s+(\S+)$/i.exec(authz.trim());
+  return match ? match[1] : null;
+}
+
+export function securityHeadersMiddleware() {
+  return (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
-
-    const reqPath = req.path;
-    const method = req.method;
-
-    if (
-      reqPath.startsWith('/static/') ||
-      reqPath === '/api/health' ||
-      (reqPath === '/login' && (method === 'GET' || method === 'HEAD' || method === 'POST')) ||
-      (reqPath === '/logout' && method === 'POST')
-    ) {
-      next();
-      return;
-    }
-
-    const cookie = req.cookies?.[LOCAL_COOKIE] as string | undefined;
-    if (auth.authenticated(cookie)) {
-      next();
-      return;
-    }
-
-    // In AI Studio preview (when BOURSEYAR_REQUIRE_AUTH is not '1'), auto-start a session
-    // unless the user explicitly clicked Logout.
-    const requireAuth = process.env.BOURSEYAR_REQUIRE_AUTH === '1';
-    const loggedOut = req.cookies?.[LOGGED_OUT_COOKIE] === '1';
-    if (!requireAuth && !loggedOut) {
-      const token = auth.startSession(req.ip || 'local', cookie);
-      res.cookie(LOCAL_COOKIE, token, {
-        maxAge: SESSION_SECONDS * 1000,
-        httpOnly: true,
-        sameSite: 'lax',
-      });
-      next();
-      return;
-    }
-
-    if (reqPath.startsWith('/api/') || (method !== 'GET' && method !== 'HEAD')) {
-      res.status(401).json({ detail: 'برای ادامه وارد بورس‌یار شوید.' });
-      return;
-    }
-    res.redirect(303, '/login');
+    next();
   };
 }

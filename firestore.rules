@@ -1,0 +1,172 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdminEmail() {
+      return isVerifiedUser() && request.auth.token.email == 'farsad.zamani@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdminEmail() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+      );
+    }
+
+    function isActiveUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['user', 'admin'] &&
+        data.status in ['active', 'disabled'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceSettings(data, userId) {
+      return data.keys().hasAll(['ownerId', 'revision', 'drop_pct', 'filters', 'holdings', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'revision', 'drop_pct', 'filters', 'holdings', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId.size() <= 128 &&
+        data.revision is int && data.revision >= 0 &&
+        (data.drop_pct is int || data.drop_pct is float) && data.drop_pct > 0 && data.drop_pct <= 100 &&
+        data.filters is list && data.filters.size() <= 20 &&
+        (data.filters.size() == 0 || (data.filters[0] is map && data.filters[0].id is string && data.filters[0].id.size() <= 48)) &&
+        data.holdings is list && data.holdings.size() <= 80 &&
+        (data.holdings.size() == 0 || (data.holdings[0] is map && data.holdings[0].id is string && data.holdings[0].id.size() <= 120)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCollectorConfig(data) {
+      return data.keys().hasAll([
+          'pollingEnabled', 'collectionIntervalSeconds', 'apiUrl', 'activeKeyLabel',
+          'requestTimeoutMs', 'sessionRequestTarget', 'primaryCapacity', 'backupCapacity', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'pollingEnabled', 'collectionIntervalSeconds', 'apiUrl', 'activeKeyLabel',
+          'requestTimeoutMs', 'sessionRequestTarget', 'primaryCapacity', 'backupCapacity', 'updatedAt'
+        ]) &&
+        data.pollingEnabled is bool &&
+        data.collectionIntervalSeconds is int && data.collectionIntervalSeconds >= 2 && data.collectionIntervalSeconds <= 86400 &&
+        data.apiUrl is string && data.apiUrl.size() >= 10 && data.apiUrl.size() <= 500 && data.apiUrl.matches('^https://.*') &&
+        data.activeKeyLabel is string && data.activeKeyLabel.size() >= 1 && data.activeKeyLabel.size() <= 32 && data.activeKeyLabel.matches('^[a-z0-9_]+$') &&
+        data.requestTimeoutMs is int && data.requestTimeoutMs >= 3000 && data.requestTimeoutMs <= 60000 &&
+        data.sessionRequestTarget is int && data.sessionRequestTarget >= 10 && data.sessionRequestTarget <= 50000 &&
+        data.primaryCapacity is int && data.primaryCapacity >= 10 && data.primaryCapacity <= 50000 &&
+        data.backupCapacity is int && data.backupCapacity >= 10 && data.backupCapacity <= 50000 &&
+        data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /adminConfig/{docId} {
+      allow get: if isValidId(docId) && docId == 'marketCollector' && isAdmin();
+      allow list, delete: if false;
+
+      allow create: if isValidId(docId) && docId == 'marketCollector' &&
+        isAdmin() &&
+        isValidCollectorConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(docId) && docId == 'marketCollector' &&
+        isAdmin() &&
+        isValidCollectorConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'pollingEnabled', 'collectionIntervalSeconds', 'apiUrl', 'activeKeyLabel',
+          'requestTimeoutMs', 'sessionRequestTarget', 'primaryCapacity', 'backupCapacity', 'updatedAt'
+        ]);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().status == 'active' &&
+        (incoming().role == 'user' || (isBootstrapAdminEmail() && incoming().role == 'admin')) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt']) &&
+            (userId != request.auth.uid || (incoming().role == existing().role && incoming().status == existing().status))) ||
+          (isOwner(userId) && isActiveUser(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+
+      match /workspace/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'settings' &&
+          ((isOwner(userId) && isActiveUser(userId)) || isAdmin());
+        allow list: if false;
+
+        allow create: if isValidId(userId) && isValidId(docId) && docId == 'settings' &&
+          isOwner(userId) &&
+          isActiveUser(userId) &&
+          isValidWorkspaceSettings(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId) && isValidId(docId) && docId == 'settings' &&
+          isOwner(userId) &&
+          isActiveUser(userId) &&
+          isValidWorkspaceSettings(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'revision', 'drop_pct', 'filters', 'holdings', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(docId) && docId == 'settings' && isAdmin() && userId != request.auth.uid;
+      }
+    }
+  }
+}

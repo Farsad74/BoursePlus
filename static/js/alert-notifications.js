@@ -1,4 +1,5 @@
 import {createAlertSound} from './alert-sound.js';
+import {authFetch, requireActiveSession} from './firebase-client.js';
 
 const numbers = new Intl.NumberFormat('fa-IR', {maximumFractionDigits: 2});
 const matchBatchKey = 'bourseyar-last-match-notification';
@@ -209,8 +210,8 @@ export function monitorAlertNotifications(onError) {
     if (pending || (document.hidden && !notifications.soundEnabled)) return;
     pending = true;
     try {
-      const response = await fetch('/api/bourseyar/notifications', {signal: AbortSignal.timeout(15000)});
-      if (response.status === 401) window.location.replace('/login');
+      await requireActiveSession();
+      const response = await authFetch('/api/bourseyar/notifications', {signal: AbortSignal.timeout(15000)});
       if (response.ok) notifications.update(await response.json());
     } catch {
       // The next check retries without replaying alerts from the last successful response.
@@ -219,8 +220,10 @@ export function monitorAlertNotifications(onError) {
     }
   }
 
-  document.addEventListener('visibilitychange', check);
-  setInterval(check, 5000);
-  check();
+  requireActiveSession().then(() => {
+    document.addEventListener('visibilitychange', check);
+    setInterval(check, 5000);
+    check();
+  }).catch(() => {});
   return notifications;
 }

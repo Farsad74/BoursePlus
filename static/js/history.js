@@ -1,4 +1,5 @@
 import {monitorAlertNotifications} from './alert-notifications.js';
+import {authFetch, requireActiveSession} from './firebase-client.js';
 
 (() => {
   'use strict';
@@ -52,11 +53,7 @@ import {monitorAlertNotifications} from './alert-notifications.js';
     if (refresh.disabled) return;
     refresh.disabled = true;
     try {
-      const response = await fetch('/api/bourseyar/filter-history', {signal: AbortSignal.timeout(15000)});
-      if (response.status === 401) {
-        window.location.replace('/login');
-        return;
-      }
+      const response = await authFetch('/api/bourseyar/filter-history', {signal: AbortSignal.timeout(15000)});
       if (!response.ok) throw new Error('History request failed');
       const {date, items} = await response.json();
       document.getElementById('history-date').textContent = dates.format(new Date(`${date}T12:00:00+03:30`));
@@ -72,7 +69,9 @@ import {monitorAlertNotifications} from './alert-notifications.js';
     }
   }
 
-  refresh.addEventListener('click', load);
-  load();
-  setInterval(() => { if (notifications.soundEnabled) load(); }, 10000);
+  requireActiveSession().then(() => {
+    refresh.addEventListener('click', load);
+    load();
+    setInterval(() => { if (notifications.soundEnabled) load(); }, 10000);
+  }).catch(() => {});
 })();

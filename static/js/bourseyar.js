@@ -1,5 +1,6 @@
 /* Compact market views, editable filters, closable stock tabs and watchlist alerts. */
 import {createAlertNotifications} from './alert-notifications.js';
+import {authFetch, requireActiveSession} from './firebase-client.js';
 
 (() => {
   'use strict';
@@ -35,7 +36,6 @@ import {createAlertNotifications} from './alert-notifications.js';
   let signalFilterSignature = '';
   let liveSignature = '';
   let recentSignature = '';
-  let collectionInterval = Number($('collection-interval').value);
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -73,16 +73,18 @@ import {createAlertNotifications} from './alert-notifications.js';
     const timeout = setTimeout(() => controller.abort(), 15000);
     let response, result;
     try {
-      response = await fetch(endpoint + path, {cache: 'no-store', signal: controller.signal, ...fetchOptions});
+      response = await authFetch(endpoint + path, {cache: 'no-store', signal: controller.signal, ...fetchOptions});
       result = await response.json();
-    } catch {
+    } catch (err) {
+      if (err?.message === 'UNAUTHENTICATED' || err?.message === 'ACCOUNT_DISABLED' || err?.message === 'ACCOUNT_NOT_FOUND') {
+        throw err;
+      }
       throw new Error('ارتباط با سامانه برقرار نشد؛ دوباره تلاش کن.');
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', abort);
     }
     if (!response.ok) {
-      if (response.status === 401) window.location.replace('/login');
       const detail = Array.isArray(result.detail) ? result.detail.map(item => item.msg).join(' · ') : result.detail;
       const error = new Error(typeof detail === 'string' && /[\u0600-\u06ff]/.test(detail)
         ? detail.replace(/^Value error, /, '') : 'درخواست انجام نشد؛ ورودی‌ها را بررسی کن.');
@@ -160,34 +162,12 @@ import {createAlertNotifications} from './alert-notifications.js';
   function renderStatus() {
     const state = offline ? 'offline' : data?.fresh ? 'fresh' : 'stale';
     $('status').closest('.market-status').dataset.state = state;
-    $('status').textContent = offline ? 'ارتباط قطع است' : data?.poll_id == null ? 'در انتظار داده'
-      : !data.market_open ? 'خارج از ساعت بازار' : data.fresh ? 'دادهٔ تازهٔ بازار' : 'آخرین داده قدیمی است';
+    $('status').textContent = offline ? 'ارتباط قطع است'
+      : data?.poll_id == null
+        ? (data?.collector_active === false ? 'در انتظار فعال‌سازی جمع‌آوری داده توسط مدیر' : 'در انتظار داده')
+        : !data.market_open ? 'خارج از ساعت بازار' : data.fresh ? 'دادهٔ تازهٔ بازار' : 'آخرین داده قدیمی است';
     $('updated').dateTime = data?.received_at || '';
     $('updated').textContent = data?.received_at ? sourceTime(data.received_at) : '';
-  }
-
-  // Unknown quota values stay unknown; zero is a valid reported count.
-  function renderUsage() {
-    const usage = data?.usage;
-    const count = key => Number.isFinite(usage?.[key]) && usage[key] >= 0 ? usage[key] : null;
-    const used = count('used_this_session');
-    const target = count('session_target');
-    const remaining = count('remaining');
-    for (const [name, value] of [['used', used], ['target', target], ['remaining', remaining]]) {
-      $('quota-' + name).textContent = number(value);
-    }
-    const progress = $('quota-progress');
-    // Native progress requires a positive maximum, including a zero-capacity session.
-    progress.max = target > 0 ? target : 1;
-    if (used === null || target === null) progress.removeAttribute('value');
-    else progress.value = target > 0 ? Math.min(used, target) : 0;
-    const summary = 'مصرف جلسه: ' + (used === null ? 'نامشخص' : number(used))
-      + ' درخواست از ' + (target === null ? 'ظرفیت نامشخص' : number(target))
-      + '؛ سهمیهٔ باقی‌مانده: ' + (remaining === null ? 'نامشخص' : number(remaining));
-    progress.setAttribute('aria-label', 'مصرف سهمیهٔ درخواست');
-    progress.setAttribute('aria-live', 'polite');
-    progress.setAttribute('aria-atomic', 'true');
-    if (progress.getAttribute('aria-valuetext') !== summary) progress.setAttribute('aria-valuetext', summary);
   }
 
   // Every row the market currently shows, deduplicated by symbol id.
@@ -365,8 +345,6 @@ import {createAlertNotifications} from './alert-notifications.js';
     saved = copy(result.settings);
     offline = false;
     renderStatus();
-    renderUsage();
-    syncCollectionInterval(result.collection_interval_seconds);
     renderLiveMatches(data.filter_matches || []);
     renderFilterActivity(data.filter_activity);
     updateMarketSignals(result);
@@ -385,43 +363,6 @@ import {createAlertNotifications} from './alert-notifications.js';
     syncFilterEditor();
     renderFilterPage();
   }
-
-  function syncCollectionInterval(seconds) {
-    if (!Number.isInteger(seconds)) return;
-    const input = $('collection-interval');
-    if (Number(latinNumber(input.value)) === collectionInterval) input.value = String(seconds);
-    collectionInterval = seconds;
-  }
-
-  $('collection-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const input = $('collection-interval');
-    const save = $('collection-save');
-    if (save.disabled) return;
-    const digits = latinNumber(input.value).trim();
-    const seconds = Number(digits);
-    if (!/^\d+$/.test(digits) || seconds < 2 || seconds > 86400) {
-      message('collection-message', 'فاصله را به‌صورت عدد صحیح بین ۲ و ۸۶٬۴۰۰ ثانیه وارد کنید.');
-      return;
-    }
-    input.disabled = save.disabled = true;
-    message('collection-message');
-    try {
-      await enqueue(async () => {
-        const result = await request('/collection-interval', {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({interval_seconds: seconds}),
-        });
-        collectionInterval = result.interval_seconds;
-        input.value = String(collectionInterval);
-        message('collection-message', 'فاصلهٔ دریافت ذخیره شد.');
-      });
-    } catch (error) {
-      message('collection-message', error.message);
-    } finally {
-      input.disabled = save.disabled = false;
-    }
-  });
 
   function load() {
     if (reading) return reading;
@@ -1313,5 +1254,7 @@ import {createAlertNotifications} from './alert-notifications.js';
   });
   const requestedView = new URLSearchParams(window.location.search).get('view');
   setView(views.includes(requestedView) ? requestedView : 'dashboard');
-  poll();
+  requireActiveSession().then(() => {
+    poll();
+  }).catch(() => {});
 })();

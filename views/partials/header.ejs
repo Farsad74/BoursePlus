@@ -27,15 +27,18 @@
         </a>
       </nav>
       <div class="header-actions">
+        <span id="header-user-badge" class="header-user-badge" hidden></span>
+        <a id="header-admin-link" class="header-action" href="/admin"<%- current === 'admin' ? ' aria-current="page"' : '' %> hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0"/></svg>
+          <span>مدیریت کاربران</span>
+        </a>
         <% if (alertControls) { %>
           <%- include('alert-sound') %>
         <% } %>
-        <form action="/logout" method="post">
-          <button class="header-action header-logout" type="submit">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m3-4 4-4-4-4m-6 4h10"/></svg>
-            <span>خروج</span>
-          </button>
-        </form>
+        <button id="header-logout-btn" class="header-action header-logout" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m3-4 4-4-4-4m-6 4h10"/></svg>
+          <span>خروج</span>
+        </button>
       </div>
     </div>
   </header>

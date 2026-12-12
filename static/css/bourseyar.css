@@ -233,14 +233,13 @@ input::placeholder, textarea::placeholder { color: var(--subtle); opacity: 1; }
 main { padding-block: 1.7rem 3rem; }
 .page-heading { display: grid; gap: .9rem; margin-block-end: 1.1rem; }
 .overview {
-  display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+  display: grid; grid-template-columns: minmax(0, 1fr);
   background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius);
 }
-.market-status, .quota, .collection-setting {
+.market-status {
   min-width: 0; padding: .75rem 1rem;
+  display: flex; align-items: center; justify-content: space-between; gap: .8rem;
 }
-.overview > * + * { border-inline-start: 1px solid var(--line-soft); }
-.market-status { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
 .status-cell { display: flex; align-items: center; gap: .4rem; }
 #bourseyar-status { font-size: .88rem; color: var(--muted); }
 .status-dot {
@@ -259,23 +258,6 @@ main { padding-block: 1.7rem 3rem; }
   background: var(--panel);
 }
 .refresh:hover:not(:disabled) { color: var(--ink); }
-.quota { display: grid; align-content: center; }
-.quota-line { display: flex; align-items: baseline; justify-content: space-between; gap: .45rem; font-size: .86rem; color: var(--muted); }
-.quota-count { color: var(--ink); white-space: nowrap; font-size: .98rem; font-weight: 720; }
-.quota-count bdi, .quota-remaining strong { font-size: 1.05rem; font-weight: 780; color: var(--ink); }
-.quota progress {
-  display: block; width: 100%; height: .38rem; margin-block: .34rem .12rem;
-  color: var(--green); background: var(--surface-2); border: 0; border-radius: 1rem; overflow: hidden;
-}
-.quota progress::-webkit-progress-bar { background: var(--surface-2); }
-.quota progress::-webkit-progress-value { background: var(--green); }
-.quota progress::-moz-progress-bar { background: var(--green); }
-.quota-remaining { color: var(--muted); font-size: .82rem; }
-.collection-setting label, .collection-controls > span { color: var(--muted); font-size: .86rem; }
-.collection-controls { display: flex; align-items: center; gap: .4rem; margin-block-start: .25rem; }
-.collection-controls input { width: 4.75rem; max-width: 40%; text-align: center; font-variant-numeric: tabular-nums; }
-.collection-controls button { margin-inline-start: auto; }
-.collection-setting .notice { font-size: .85rem; margin-block: .25rem 0; }
 .notice { color: var(--brand); margin-block: .6rem; overflow-wrap: anywhere; }
 
 /* Purchase suggestions lead the page; classified stock rows stay side by side. */
@@ -492,13 +474,7 @@ dialog::backdrop { background: rgba(5, 9, 13, .78); }
   :root { --gutter: .85rem; }
   h1 { font-size: 1.55rem; }
   main { padding-block: 1.1rem 2.4rem; }
-  .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .market-status { grid-column: 1 / -1; border-block-end: 1px solid var(--line-soft); }
-  .overview .quota { border-inline-start: 0; }
-  .market-status, .quota, .collection-setting { padding: .65rem .58rem; }
-  .collection-controls { gap: .25rem; }
-  .collection-controls input { width: 3.35rem; padding-inline: .25rem; }
-  .collection-controls button { padding-inline: .38rem; font-size: .81rem; }
+  .market-status { padding: .65rem .75rem; }
   .market-grid { grid-template-columns: 1fr; gap: .55rem; }
   .market-panel, .signal-section { padding: .65rem .7rem .75rem; border-radius: .85rem; }
   .panel-heading { gap: .3rem; }
@@ -508,10 +484,6 @@ dialog::backdrop { background: rgba(5, 9, 13, .78); }
   .stock-change { font-size: 1.06rem; }
   .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.8rem), 1fr)); gap: .4rem; }
   .reco-tab { font-size: .84rem; min-height: 1.9rem; }
-}
-@media (max-width: 22rem) {
-  .overview { grid-template-columns: minmax(0, 1fr); }
-  .overview .collection-setting { border-inline-start: 0; border-block-start: 1px solid var(--line-soft); }
 }
 
 /* ============ Page views: dashboard, filters and watchlist stay separate pages. ============ */
@@ -739,3 +711,251 @@ dialog::backdrop { background: rgba(5, 9, 13, .78); }
   .toolbar-link:active, .header-action:active, .stock-card:hover:not(:disabled) { transform: none; }
   .market-status[data-state="fresh"] .status-dot, .signal-badge[data-signal="sell"], .sell-siren { animation: none; }
 }
+
+.header-user-badge {
+  color: var(--muted);
+  font-size: .84rem;
+  font-weight: 600;
+  padding-inline: .45rem;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-blocked-card {
+  max-width: 34rem;
+  margin: 3rem auto;
+  padding: 1.5rem 1.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: grid;
+  gap: .9rem;
+}
+
+.account-blocked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  margin-block-start: .25rem;
+}
+
+.admin-table td:nth-child(-n+3) {
+  white-space: normal;
+}
+
+.admin-pill {
+  display: inline-block;
+  padding: .16rem .55rem;
+  border-radius: .45rem;
+  font-size: .8rem;
+  font-weight: 680;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.admin-pill-admin {
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-line);
+}
+
+.admin-pill-active {
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.admin-pill-disabled {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.admin-pill-self {
+  color: var(--brand);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+
+.admin-row-actions button {
+  min-height: 2.1rem;
+  padding: .2rem .6rem;
+  font-size: .82rem;
+}
+
+.warn-btn {
+  color: var(--red);
+  border-color: rgba(255, 173, 185, .35);
+}
+
+.warn-btn:hover:not(:disabled) {
+  background: var(--red-soft);
+  border-color: var(--red);
+}
+
+.danger-btn {
+  color: #2a0a10;
+  background: var(--red);
+  border-color: var(--red);
+  font-weight: 740;
+}
+
+.danger-btn:hover:not(:disabled) {
+  color: #2a0a10;
+  background: #ffc4ce;
+  border-color: #ffc4ce;
+}
+
+.admin-dialog {
+  width: min(100% - 2rem, 28rem);
+  padding: 1.25rem 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.admin-dialog::backdrop {
+  background: rgba(8, 12, 18, .72);
+}
+
+.admin-dialog-text {
+  margin-block: .75rem 1.1rem;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.admin-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: .5rem;
+}
+
+.admin-main {
+  display: grid;
+  gap: 2.25rem;
+}
+
+.admin-section {
+  display: grid;
+  gap: .95rem;
+}
+
+.admin-section-title {
+  font-size: 1.55rem;
+  font-weight: 800;
+}
+
+.admin-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: .75rem;
+}
+
+.admin-stat {
+  display: grid;
+  gap: .25rem;
+  padding: .85rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+}
+
+.admin-stat-label {
+  color: var(--muted);
+  font-size: .83rem;
+}
+
+.admin-stat strong {
+  font-size: 1.05rem;
+  font-weight: 760;
+}
+
+.admin-stat small {
+  color: var(--muted);
+  font-size: .82rem;
+}
+
+.admin-card {
+  padding: 1rem 1.15rem;
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  display: grid;
+  gap: .9rem;
+}
+
+.admin-form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  align-items: end;
+}
+
+.admin-field {
+  display: grid;
+  gap: .3rem;
+  min-width: 0;
+}
+
+.admin-field label {
+  color: var(--muted);
+  font-size: .85rem;
+}
+
+.admin-field input,
+.admin-field select {
+  width: 100%;
+  min-width: 0;
+}
+
+.admin-field-wide {
+  grid-column: span 2;
+}
+
+.admin-field-full {
+  grid-column: 1 / -1;
+}
+
+.admin-checkbox {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  cursor: pointer;
+  color: var(--ink) !important;
+  font-size: .95rem !important;
+}
+
+.admin-checkbox input {
+  width: 1.15rem;
+  min-height: 1.15rem;
+  margin: 0;
+  padding: 0;
+}
+
+.admin-form-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.admin-key-add {
+  display: grid;
+  grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr) auto;
+  gap: .75rem;
+  align-items: end;
+}
+
+.admin-keys-table td:nth-child(-n+3) {
+  white-space: normal;
+}
+
+@media (max-width: 46rem) {
+  .admin-field-wide { grid-column: 1 / -1; }
+  .admin-key-add { grid-template-columns: 1fr; }
+}
+
+

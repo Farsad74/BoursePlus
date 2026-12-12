@@ -4,30 +4,60 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0e141c">
-  <title>ورود به بورس‌یار</title>
+  <title>ورود و ثبت‌نام | بورس‌یار</title>
   <link rel="icon" href="/static/brand/bourseyar-favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/theme.css">
   <link rel="stylesheet" href="/static/css/login.css">
   <link rel="stylesheet" href="/static/css/footer.css">
+  <script src="/static/js/login.js" type="module"></script>
 </head>
 <body>
   <main class="login-card">
     <header>
       <img src="/static/brand/bourseyar.svg" width="45" height="45" alt="">
-      <h1>ورود به بورس‌یار</h1>
+      <div>
+        <h1>بورس‌یار</h1>
+        <p class="login-subtitle">دیده‌بان اختصاصی با فیلترها و واچ‌لیست شخصی</p>
+      </div>
     </header>
-    <% if (error) { %>
-      <p class="login-message" role="alert"><%= error %></p>
-    <% } %>
-    <form action="/login" method="post">
-      <label for="username">نام کاربری</label>
-      <input id="username" name="username" autocomplete="username" autocapitalize="none"
-             dir="ltr" maxlength="64" spellcheck="false" required>
-      <label for="password">گذرواژه</label>
-      <input id="password" name="password" type="password" autocomplete="current-password"
-             dir="ltr" maxlength="256" required>
-      <button type="submit">ورود</button>
-    </form>
+
+    <div class="auth-tabs" role="tablist" aria-label="حالت ورود یا ثبت‌نام">
+      <button id="tab-signin" type="button" role="tab" aria-selected="true" aria-controls="panel-signin">ورود</button>
+      <button id="tab-signup" type="button" role="tab" aria-selected="false" aria-controls="panel-signup">ایجاد حساب جدید</button>
+    </div>
+
+    <p id="auth-message" class="login-message" role="alert" hidden></p>
+
+    <section id="panel-signin" role="tabpanel" aria-labelledby="tab-signin" class="auth-panel">
+      <p class="auth-hint">با حساب گوگل خود وارد شوید تا فیلترها، واچ‌لیست و یادداشت‌های شخصی شما بارگذاری شود.</p>
+      <button id="btn-google-signin" type="button" class="auth-submit">ورود با حساب گوگل</button>
+    </section>
+
+    <section id="panel-signup" role="tabpanel" aria-labelledby="tab-signup" class="auth-panel" hidden>
+      <p class="auth-hint">برای ساخت اکانت جدید و داشتن فضای کاری مستقل، نام نمایشی را بنویسید و با گوگل ثبت‌نام کنید.</p>
+      <form id="signup-form">
+        <label for="signup-name">نام نمایشی</label>
+        <input id="signup-name" name="displayName" type="text" maxlength="80" placeholder="مثلاً علی رضایی" autocomplete="name">
+        <button id="btn-google-signup" type="submit" class="auth-submit">ثبت‌نام و ایجاد حساب با گوگل</button>
+      </form>
+    </section>
+
+    <section id="panel-complete-signup" class="auth-panel" hidden>
+      <p class="auth-hint">حساب گوگل شما هنوز در بورس‌یار ثبت نشده است. نام نمایشی خود را وارد کنید تا حساب شخصی ساخته شود.</p>
+      <form id="complete-signup-form">
+        <label for="complete-name">نام نمایشی</label>
+        <input id="complete-name" type="text" maxlength="80" required>
+        <div class="auth-row">
+          <button id="btn-complete-signup" type="submit" class="auth-submit">ایجاد حساب کاربری</button>
+          <button id="btn-switch-account" type="button" class="auth-secondary">تغییر حساب</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="panel-disabled" class="auth-panel" hidden>
+      <p class="login-message">این حساب کاربری توسط مدیر سایت غیرفعال شده است.</p>
+      <button id="btn-disabled-signout" type="button" class="auth-secondary">خروج و ورود با حساب دیگر</button>
+    </section>
   </main>
   <%- include('partials/footer', { alertControls: false }) %>
 </body>
