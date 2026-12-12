@@ -1,0 +1,35 @@
+@font-face {
+  font-family: Vazirmatn;
+  src: url('/static/fonts/Vazirmatn-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --canvas: #0e141c;
+  --panel: #151e29;
+  --surface: #1b2633;
+  --surface-2: #243141;
+  --line: #344253;
+  --line-soft: #273443;
+  --line-strong: #536478;
+  --ink: #edf2f9;
+  --muted: #a8b6c6;
+  --subtle: #92a1b3;
+  --brand: #a5d5f7;
+  --brand-hover: #c9e8ff;
+  --brand-soft: #1c2d40;
+  --brand-line: #6386a6;
+  --green: #bef39d;
+  --red: #ffadb9;
+  --green-soft: rgba(190, 243, 157, .12);
+  --red-soft: rgba(255, 173, 185, .11);
+  --radius: .85rem;
+  font: 1rem/1.6 Vazirmatn, Tahoma, sans-serif;
+  color: var(--ink);
+  background: linear-gradient(180deg, #161f2c, var(--canvas) 24rem) no-repeat, var(--canvas);
+}
+
+::selection { color: var(--canvas); background: var(--brand); }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }

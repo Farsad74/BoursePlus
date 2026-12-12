@@ -1,0 +1,34 @@
+  <div id="bourseyar-toasts" class="toasts" popover="manual" aria-live="polite" aria-atomic="false"></div>
+  <template id="bourseyar-match-popup">
+    <div class="toast match-toast">
+      <header class="match-toast-head">
+        <svg class="match-toast-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+             stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 5h16M4 12h8m-8 7h6m4-3 2 2 4-5"/>
+        </svg>
+        <strong>تطابق تازه با فیلتر</strong>
+        <span class="match-toast-count"></span>
+        <button class="match-toast-close" type="button" aria-label="بستن اعلان تطابق">
+          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor"
+               stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
+      </header>
+      <ul class="match-toast-symbols" aria-label="نمادها و فیلترهای منطبق" tabindex="0"></ul>
+    </div>
+  </template>
+
+  <dialog id="bourseyar-sell-dialog" aria-labelledby="sell-title">
+    <div class="sell-panel">
+      <div class="sell-headline" aria-hidden="true">
+        <span class="sell-siren">⭘</span>
+        <span class="sell-label">سیگنال فروش</span>
+      </div>
+      <h2 id="sell-title">خروج پول بزرگ / افت شدید در سهم‌های من</h2>
+      <div class="sell-body"></div>
+      <p class="sell-advice" hidden>برای حفظ سود یا سرمایه، خروج یا کاهش پوزیشن این سهم را جدی بررسی کن.</p>
+      <div class="sell-actions">
+        <button id="bourseyar-sell-remove" class="danger" type="button" hidden>فروختم؛ از واچ‌لیست حذف کن</button>
+        <button id="bourseyar-sell-close" type="button" autofocus>فهمیدم</button>
+      </div>
+    </div>
+  </dialog>

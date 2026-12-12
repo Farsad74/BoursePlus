@@ -1,0 +1,68 @@
+.owned-frame { width: min(100% - 2 * var(--gutter), 85rem); }
+.owned-section-head, .owned-actions, .owned-panel-nav, .chart-controls {
+  display: flex; align-items: center; gap: .55rem; flex-wrap: wrap;
+}
+.owned-section-head, .chart-controls { justify-content: space-between; }
+.owned-layout { display: grid; grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.owned-list, .owned-placeholder, .owned-summary, .owned-card {
+  min-width: 0; padding: 1rem; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--panel);
+}
+.owned-list { position: sticky; top: var(--header-offset); }
+.owned-list .owned-section-head { margin-block-end: .6rem; }
+#owned-count, #selected-company, .owned-muted { color: var(--muted); font-size: .87rem; }
+.owned-muted { margin-block-start: .55rem; }
+#owned-items { display: grid; gap: .4rem; max-height: 68vh; overflow-y: auto; }
+.owned-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .1rem .6rem; text-align: start; }
+.owned-choice small { color: var(--muted); overflow-wrap: anywhere; }
+.owned-choice span { font-variant-numeric: tabular-nums; }
+.owned-placeholder { display: grid; place-items: center; min-height: 13rem; color: var(--muted); border-style: dashed; }
+.owned-panel { min-width: 0; display: grid; gap: .65rem; }
+.owned-summary { border-color: var(--line); }
+#selected-symbol { font-size: 1.65rem; }
+.owned-price { display: grid; gap: .1rem; text-align: end; }
+.owned-price strong { font-size: clamp(1rem, 3vw, 1.5rem); }
+.owned-frame [data-tone="up"], #owned-dialog [data-tone="up"] { color: var(--green); }
+.owned-frame [data-tone="down"], #owned-dialog [data-tone="down"] { color: var(--red); }
+.owned-facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: .6rem; margin: .75rem 0 0;
+}
+.owned-facts div { padding: .45rem .55rem; border-inline-start: 1px solid var(--line); min-width: 0; }
+.owned-facts dt { color: var(--muted); font-size: .82rem; }
+.owned-facts dd { margin: .12rem 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.owned-panel-nav { margin-block-start: .9rem; padding-block-start: .65rem; border-block-start: 1px solid var(--line); }
+.owned-panel-nav a { padding: .3rem .55rem; text-decoration: none; }
+.owned-panel-nav a:hover { background: var(--surface); }
+.owned-panel-nav details { position: relative; }
+.owned-panel-nav nav { position: absolute; z-index: 1; inset-inline-start: 0; min-width: 13rem; display: grid;
+  border: 1px solid var(--line); border-radius: .6rem; background: var(--surface-2); padding: .3rem; }
+.owned-panel summary { cursor: pointer; font-weight: 720; }
+.owned-card summary span { float: left; color: var(--muted); font-size: .86rem; }
+.owned-range { padding: 1rem .4rem 0; }
+.owned-range-line { position: relative; height: .48rem; background: var(--surface-2); border-radius: 1rem; }
+#range-session { position: absolute; inset-block: 0; background: #4d786c; border-radius: 1rem; }
+#range-last { position: absolute; inset-block: -.22rem; width: 3px; background: var(--green); }
+.owned-range-labels { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); margin-block-start: .35rem; }
+.owned-book-grid { display: grid; grid-template-columns: repeat(2,minmax(0, 1fr)); gap: .75rem; }
+.owned-book-grid h3 { font-size: .89rem; margin: .55rem 0 .2rem; }
+.owned-table-wrap { overflow-x: auto; }
+.owned-table { border-collapse: collapse; width: 100%; font-size: .87rem; font-variant-numeric: tabular-nums; }
+.owned-table th, .owned-table td { padding: .35rem .45rem; border-block-end: 1px solid var(--line-soft); text-align: start; white-space: nowrap; }
+.owned-table th, .owned-table tfoot { color: var(--muted); }
+.owned-depth-bid td:first-child { color: var(--green); }
+.owned-depth-ask td:first-child { color: var(--red); }
+.owned-card .owned-actions { margin-block-start: .6rem; }
+.owned-actions button { min-height: 2.05rem; font-size: .85rem; padding: .2rem .56rem; }
+.owned-card canvas, #owned-dialog canvas { display: block; width: 100%; height: clamp(12rem, 29vw, 19rem); margin-block-start: .5rem; }
+.owned-note-form { display: grid; gap: .55rem; margin-block-start: .7rem; }
+.owned-note-form button { justify-self: start; }
+#owned-dialog { width: min(62rem, 95vw); max-height: 88vh; overflow: auto; }
+@media (max-width: 47rem) {
+  .owned-layout { grid-template-columns: minmax(0, 1fr); }
+  .owned-list { position: static; }
+  #owned-items { max-height: 12rem; }
+}
+@media (max-width: 29rem) {
+  .owned-book-grid { grid-template-columns: minmax(0, 1fr); }
+  .owned-list, .owned-placeholder, .owned-summary, .owned-card { padding: .7rem; }
+}

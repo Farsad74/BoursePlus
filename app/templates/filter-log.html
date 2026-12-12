@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e141c">
+  <title>لاگ تطابق فیلتر | بورس‌یار</title>
+  <link rel="icon" href="/static/brand/bourseyar-favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <link rel="stylesheet" href="/static/css/bourseyar.css">
+  <link rel="stylesheet" href="/static/css/footer.css">
+  <script src="/static/js/filter-log.js" type="module"></script>
+</head>
+<body>
+  <a class="skip-link" href="#page-main">رفتن به محتوای صفحه</a>
+  <!-- workspace-header -->
+  <main id="page-main" class="frame">
+    <div class="history-header match-log-heading">
+      <div>
+        <h1 id="filter-log-title">لاگ تطابق فیلتر</h1>
+        <p class="history-date" id="filter-log-date"></p>
+      </div>
+    </div>
+    <div class="match-log-toolbar">
+      <label class="match-log-choice" for="filter-log-select">
+        فیلتر
+        <select id="filter-log-select" disabled></select>
+      </label>
+      <p class="match-log-count" id="filter-log-count"></p>
+      <div class="history-actions">
+        <a class="log-action" id="filter-log-export" href="/api/bourseyar/filter-log.csv" download hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          دانلود CSV
+        </a>
+        <button id="filter-log-refresh" class="refresh" type="button" aria-label="تازه‌سازی لاگ تطابق">↻</button>
+      </div>
+    </div>
+    <p id="filter-log-status" class="notice" role="status">در حال دریافت لاگ تطابق…</p>
+    <div class="history-scroll" id="filter-log-scroll" role="region" aria-labelledby="filter-log-title" tabindex="0" hidden>
+      <table class="history-table match-log-table" aria-labelledby="filter-log-title">
+        <thead>
+          <tr id="filter-log-columns">
+            <th scope="col">نام سهم</th>
+            <th scope="col">ساعت دادهٔ نماد<small>به وقت تهران</small></th>
+            <!-- filter-log-columns -->
+          </tr>
+        </thead>
+        <tbody id="filter-log-rows"></tbody>
+      </table>
+    </div>
+  </main>
+  <!-- site-footer -->
+</body>
+</html>
