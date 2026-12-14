@@ -28,6 +28,7 @@ import { MarketStore } from './src/marketStore.js';
 import { CLASSIC_MATCH_LABELS } from './src/schemas.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const AUTH_CACHE_TTL_MS = 4000;
@@ -50,13 +51,13 @@ collector.onCapture((rawList, receivedAt, pollId) => {
 
 app.set('trust proxy', true);
 app.set('view engine', 'ejs');
-app.set('views', path.join(__dirname, 'views'));
+app.set('views', path.join(APP_ROOT, 'views'));
 
 app.use(compression({ threshold: 1500 }));
 app.use(express.json({ limit: '512kb' }));
 app.use(express.urlencoded({ extended: false, limit: '4kb' }));
 app.use(securityHeadersMiddleware());
-app.use('/static', express.static(path.join(__dirname, 'static')));
+app.use('/static', express.static(path.join(APP_ROOT, 'static')));
 
 app.get('/firebase-applet-config.json', (_req: Request, res: Response) => {
   res.json(loadFirebaseConfig());
