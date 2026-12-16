@@ -11,7 +11,8 @@
     "test": "npm run build && node --test tests/*.mjs",
     "keys:import": "node scripts/import-keys.mjs",
     "smtp:check": "node --disable-wasm-trap-handler scripts/check-mail.mjs",
-    "signup:check": "node --disable-wasm-trap-handler scripts/check-signup.mjs"
+    "signup:check": "node --disable-wasm-trap-handler scripts/check-signup.mjs",
+    "smtp:send-test": "node --disable-wasm-trap-handler scripts/send-test.mjs"
   },
   "dependencies": {
     "@types/compression": "^1.7.5",
