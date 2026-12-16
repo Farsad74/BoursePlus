@@ -10,21 +10,21 @@
     "lint": "tsc --noEmit",
     "test": "npm run build && node --test tests/*.mjs",
     "keys:import": "node scripts/import-keys.mjs",
-    "smtp:check": "node scripts/check-mail.mjs"
+    "smtp:check": "node --disable-wasm-trap-handler scripts/check-mail.mjs"
   },
   "dependencies": {
-    "compression": "^1.8.0",
-    "cookie-parser": "^1.4.7",
-    "dotenv": "^16.4.7",
-    "ejs": "^3.1.10",
-    "express": "^4.21.2",
-    "nodemailer": "^10.6.7",
     "@types/compression": "^1.7.5",
     "@types/cookie-parser": "^1.4.8",
     "@types/ejs": "^3.1.5",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
     "@types/nodemailer": "^8.0.2",
+    "compression": "^1.8.0",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "nodemailer": "^10.6.7",
     "typescript": "^5.7.2"
   },
   "devDependencies": {
