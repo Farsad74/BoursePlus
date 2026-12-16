@@ -10,10 +10,10 @@ import {
   type ExprNode,
 } from './filterExpression.js';
 import {
-  commitWorkspaceSettings,
+  db, commitWorkspaceSettings,
   fetchWorkspaceSettings,
   type PersistedWorkspaceSettings,
-} from './firestoreRest.js';
+} from './accounts.js';
 import { instrumentMetadata, normalize } from './instruments.js';
 import {
   CLOSE_SECONDS,
@@ -35,8 +35,8 @@ import {
   defaultSettings,
   MATCH_LOG_LABELS,
   validateSettings,
-  type BourseYarFilter,
-  type BourseYarSettings,
+  type MarketFilter,
+  type MarketSettings,
 } from './schemas.js';
 
 const FRESH_SECONDS = 60;
@@ -155,7 +155,7 @@ interface MarketReport {
 
 type MarketEntry = ReturnType<typeof buildMarketEntry>;
 
-function compileRules(settings: BourseYarSettings): Map<string, CompiledRule> {
+function compileRules(settings: MarketSettings): Map<string, CompiledRule> {
   const compiled = new Map<string, CompiledRule>();
   for (const rule of settings.filters) {
     const disabled = new Set(rule.disabled_conditions);
@@ -297,7 +297,7 @@ function quoteAge(row: MarketRow, fields: Record<string, number | string | null>
 
 class UserWorkspace {
   readonly uid: string;
-  settings: BourseYarSettings;
+  settings: MarketSettings;
   compiled: Map<string, CompiledRule>;
   lastAccessMs: number = Date.now();
 
@@ -311,8 +311,20 @@ class UserWorkspace {
 
   ownedIntraday = new Map<string, Array<{ stamp: unknown; price: number; receivedAt: Date }>>();
 
-  constructor(uid: string, settings: BourseYarSettings) {
+  constructor(uid: string, settings: MarketSettings) {
     this.uid = uid;
+    const saved = db.prepare('SELECT activity FROM users WHERE uid=?').get(uid)?.activity;
+    if (saved) {
+      const state = JSON.parse(String(saved));
+      this.filterBatches = state.filterBatches;
+      this.batchCounter = state.batchCounter;
+      this.activeFilterState = new Map(state.active);
+      this.filterStateDay = state.day;
+      this.filterStateCaptureId = state.captureId;
+      this.filterStateRevision = state.revision;
+      this.ownedIntraday = new Map(state.bars);
+      for (const series of this.ownedIntraday.values()) for (const bar of series) bar.receivedAt = new Date(bar.receivedAt);
+    }
     this.settings = settings;
     this.compiled = compileRules(settings);
   }
@@ -328,7 +340,7 @@ class UserWorkspace {
     this.ownedIntraday.clear();
   }
 
-  persistedPayload(settingsOverride?: BourseYarSettings): PersistedWorkspaceSettings {
+  persistedPayload(settingsOverride?: MarketSettings): PersistedWorkspaceSettings {
     const targetSettings = settingsOverride ?? this.settings;
     return {
       ownerId: this.uid,
@@ -354,12 +366,12 @@ class UserWorkspace {
     }
   }
 
-  matchingRules(fields: Record<string, number | string | null>, quoteFresh: boolean): BourseYarFilter[] {
+  matchingRules(fields: Record<string, number | string | null>, quoteFresh: boolean): MarketFilter[] {
     const values: Record<string, number | string | null> = {};
     for (const [k, v] of Object.entries(fields)) {
       values[k] = expressionValue(v);
     }
-    const matched: BourseYarFilter[] = [];
+    const matched: MarketFilter[] = [];
     for (const rule of this.settings.filters) {
       if (!rule.enabled) continue;
       const compiled = this.compiled.get(rule.id);
@@ -491,6 +503,10 @@ class UserWorkspace {
     this.filterStateCaptureId = captureId;
     this.filterStateRevision = revision;
     this.activeFilterState = active;
+    db.prepare('UPDATE users SET activity=? WHERE uid=?').run(JSON.stringify({
+      filterBatches:this.filterBatches, batchCounter:this.batchCounter, active:[...active],
+      day, captureId, revision, bars:[...this.ownedIntraday]
+    }), this.uid);
   }
 
   activityPreview(now: Date) {
@@ -608,7 +624,7 @@ class UserWorkspace {
       };
       if (options.includeEventId) {
         alert.event_id = validDrop
-          ? `bourseyar-drop:${row.id}:${day}:${row.source_time}:${basis}`
+          ? `market-drop:${row.id}:${day}:${row.source_time}:${basis}`
           : declineId;
       }
       if (declineId) {
@@ -628,7 +644,7 @@ class UserWorkspace {
   }
 }
 
-export class BourseYarRuntime {
+export class MarketRuntime {
   private readonly readStore: MarketReadStore;
   private readonly isCollectorActive: () => boolean;
   private report: MarketReport | null = null;
@@ -691,7 +707,7 @@ export class BourseYarRuntime {
     }
   }
 
-  private async ensureWorkspace(uid: string, idToken: string): Promise<UserWorkspace> {
+  private async ensureWorkspace(uid: string): Promise<UserWorkspace> {
     const existing = this.workspaces.get(uid);
     if (existing) {
       existing.touch();
@@ -701,11 +717,11 @@ export class BourseYarRuntime {
     if (inflight) return inflight;
 
     const loader = (async () => {
-      const persisted = await fetchWorkspaceSettings(uid, idToken);
-      let settings: BourseYarSettings;
+      const persisted = await fetchWorkspaceSettings(uid);
+      let settings: MarketSettings;
       if (!persisted) {
         settings = defaultSettings();
-        await commitWorkspaceSettings(uid, idToken, {
+        await commitWorkspaceSettings(uid, {
           ownerId: uid,
           revision: settings.revision,
           drop_pct: settings.drop_pct,
@@ -893,9 +909,9 @@ export class BourseYarRuntime {
     return found.slice(0, 15).map((x) => x.item);
   }
 
-  async save(uid: string, idToken: string, rawSettings: unknown) {
-    const ws = await this.ensureWorkspace(uid, idToken);
-    let validated: BourseYarSettings;
+  async save(uid: string, rawSettings: unknown) {
+    const ws = await this.ensureWorkspace(uid);
+    let validated: MarketSettings;
     try {
       validated = validateSettings(rawSettings);
     } catch (err) {
@@ -932,13 +948,13 @@ export class BourseYarRuntime {
       };
     });
 
-    const nextSettings: BourseYarSettings = {
+    const nextSettings: MarketSettings = {
       ...validated,
       holdings,
       revision: validated.revision + 1,
     };
 
-    await commitWorkspaceSettings(uid, idToken, ws.persistedPayload(nextSettings));
+    await commitWorkspaceSettings(uid, ws.persistedPayload(nextSettings));
 
     ws.settings = nextSettings;
     ws.compiled = compiled;
@@ -950,8 +966,8 @@ export class BourseYarRuntime {
     return this.buildResultForWorkspace(ws);
   }
 
-  async notifications(uid: string, idToken: string) {
-    const ws = await this.ensureWorkspace(uid, idToken);
+  async notifications(uid: string) {
+    const ws = await this.ensureWorkspace(uid);
     const now = new Date();
     this.purgeExpired(now);
     ws.recordActivity(now, this.report, this.marketEntries);
@@ -980,8 +996,8 @@ export class BourseYarRuntime {
     };
   }
 
-  async filterHistory(uid: string, idToken: string) {
-    const ws = await this.ensureWorkspace(uid, idToken);
+  async filterHistory(uid: string) {
+    const ws = await this.ensureWorkspace(uid);
     const now = new Date();
     this.purgeExpired(now);
     ws.recordActivity(now, this.report, this.marketEntries);
@@ -1022,8 +1038,8 @@ export class BourseYarRuntime {
     };
   }
 
-  async filterMatchLog(uid: string, idToken: string, filterId?: string | null) {
-    const ws = await this.ensureWorkspace(uid, idToken);
+  async filterMatchLog(uid: string, filterId?: string | null) {
+    const ws = await this.ensureWorkspace(uid);
     const now = new Date();
     this.purgeExpired(now);
     ws.recordActivity(now, this.report, this.marketEntries);
@@ -1088,8 +1104,8 @@ export class BourseYarRuntime {
     };
   }
 
-  async ownedStocks(uid: string, idToken: string) {
-    const ws = await this.ensureWorkspace(uid, idToken);
+  async ownedStocks(uid: string) {
+    const ws = await this.ensureWorkspace(uid);
     const now = new Date();
     this.purgeExpired(now);
     const owned = ws.settings.holdings.filter((h) => h.kind === 'owned');
@@ -1119,8 +1135,8 @@ export class BourseYarRuntime {
     };
   }
 
-  async ownedStock(uid: string, idToken: string, symbolId: string) {
-    const ws = await this.ensureWorkspace(uid, idToken);
+  async ownedStock(uid: string, symbolId: string) {
+    const ws = await this.ensureWorkspace(uid);
     const holding = ws.settings.holdings.find((h) => h.id === symbolId && h.kind === 'owned');
     if (!holding) {
       throw new NotFoundError('این نماد در فهرست سهم‌های خریداری‌شده نیست.');
@@ -1153,8 +1169,8 @@ export class BourseYarRuntime {
     };
   }
 
-  async saveOwnedNote(uid: string, idToken: string, symbolId: string, note: string) {
-    const ws = await this.ensureWorkspace(uid, idToken);
+  async saveOwnedNote(uid: string, symbolId: string, note: string) {
+    const ws = await this.ensureWorkspace(uid);
     if (typeof note !== 'string' || note.length > 1000) {
       throw new ValidationError('یادداشت حداکثر ۱۰۰۰ نویسه است.');
     }
@@ -1164,18 +1180,18 @@ export class BourseYarRuntime {
     }
     const holdings = [...ws.settings.holdings];
     holdings[idx] = { ...holdings[idx], note };
-    const nextSettings: BourseYarSettings = {
+    const nextSettings: MarketSettings = {
       ...ws.settings,
       holdings,
       revision: ws.settings.revision + 1,
     };
-    await commitWorkspaceSettings(uid, idToken, ws.persistedPayload(nextSettings));
+    await commitWorkspaceSettings(uid, ws.persistedPayload(nextSettings));
     ws.settings = nextSettings;
     return { note };
   }
 
-  async result(uid: string, idToken: string) {
-    const ws = await this.ensureWorkspace(uid, idToken);
+  async result(uid: string) {
+    const ws = await this.ensureWorkspace(uid);
     return this.buildResultForWorkspace(ws);
   }
 

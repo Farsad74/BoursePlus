@@ -52,7 +52,7 @@ export const MATCH_LOG_LABELS: Record<string, string> = {
   ...ORDER_BOOK_LABELS,
 };
 
-export interface BourseYarFilter {
+export interface MarketFilter {
   id: string;
   name: string;
   description: string;
@@ -63,7 +63,7 @@ export interface BourseYarFilter {
   parameters: Record<string, number | string>;
 }
 
-export interface BourseYarHolding {
+export interface MarketHolding {
   id: string;
   kind: 'watch' | 'owned';
   symbol: string;
@@ -71,14 +71,14 @@ export interface BourseYarHolding {
   note: string;
 }
 
-export interface BourseYarSettings {
+export interface MarketSettings {
   revision: number;
-  filters: BourseYarFilter[];
-  holdings: BourseYarHolding[];
+  filters: MarketFilter[];
+  holdings: MarketHolding[];
   drop_pct: number;
 }
 
-export function classicFilter(): BourseYarFilter {
+export function classicFilter(): MarketFilter {
   return {
     id: CLASSIC_FILTER_ID,
     name: 'چهار شرط کلاسیک',
@@ -98,7 +98,7 @@ export function classicFilter(): BourseYarFilter {
   };
 }
 
-export function decliningStocksFilter(): BourseYarFilter {
+export function decliningStocksFilter(): MarketFilter {
   return {
     id: DECLINING_STOCKS_FILTER_ID,
     name: 'فیلتر سهام نزولی',
@@ -114,7 +114,7 @@ export function decliningStocksFilter(): BourseYarFilter {
   };
 }
 
-export function defaultSettings(): BourseYarSettings {
+export function defaultSettings(): MarketSettings {
   return {
     revision: 0,
     filters: [classicFilter()],
@@ -127,7 +127,7 @@ const RESERVED_WORDS = new Set([
   'and', 'or', 'not', 'true', 'false', 'null', 'none', 'if', 'else', 'for', 'while', 'return', 'abs',
 ]);
 
-export function validateFilter(raw: unknown): BourseYarFilter {
+export function validateFilter(raw: unknown): MarketFilter {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('ساختار فیلتر معتبر نیست.');
   }
@@ -219,7 +219,7 @@ export function validateFilter(raw: unknown): BourseYarFilter {
   };
 }
 
-export function validateSettings(raw: unknown): BourseYarSettings {
+export function validateSettings(raw: unknown): MarketSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('تنظیمات ارسالی معتبر نیست.');
   }
@@ -248,7 +248,7 @@ export function validateSettings(raw: unknown): BourseYarSettings {
   if (!Array.isArray(rawHoldings) || rawHoldings.length > 80) {
     throw new Error('تعداد نمادهای واچ‌لیست بیش از حد مجاز است.');
   }
-  const holdings: BourseYarHolding[] = rawHoldings.map((item) => {
+  const holdings: MarketHolding[] = rawHoldings.map((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw new Error('ساختار نماد واچ‌لیست معتبر نیست.');
     }

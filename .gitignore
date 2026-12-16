@@ -6,4 +6,7 @@
 *.db-shm
 /build/
 /dist/
-/bourseyar-filter-log-*.csv
+/market-filter-log-*.csv
+
+.env.*.tmp
+APIKeys.txt

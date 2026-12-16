@@ -87,7 +87,7 @@ export function loadCredentials(env: Record<string, string | undefined> = proces
   ];
   const backups = Object.keys(env)
     .map((key) => {
-      const m = /^BRS_API_KEY_BACKUP_([1-9][0-9]*)$/.exec(key);
+      const m = /^BRS_API_KEY_BACKUP_([1-9][0-9]?)$/.exec(key);
       return m ? ([Number(m[1]), key] as const) : null;
     })
     .filter((entry): entry is readonly [number, string] => entry !== null)
@@ -98,10 +98,14 @@ export function loadCredentials(env: Record<string, string | undefined> = proces
   }
 
   const credentials: Record<string, string> = {};
+  const seen = new Set<string>();
   for (const [label, envName] of names) {
     const val = (env[envName] ?? '').trim();
     const lower = val.toLowerCase();
     if (val && !lower.startsWith('replace-') && !lower.startsWith('your-') && !lower.startsWith('yourapi')) {
+      if (seen.has(val)) continue;
+      if (seen.size >= KeyBudgetPool.MAX_KEYS) throw Error('Maximum 20 BRS keys');
+      seen.add(val);
       credentials[label] = val;
     }
   }

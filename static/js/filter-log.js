@@ -1,5 +1,5 @@
 import {monitorAlertNotifications} from './alert-notifications.js';
-import {authFetch, requireActiveSession} from './firebase-client.js';
+import {authFetch, requireActiveSession} from './session.js';
 
 const refresh = document.getElementById('filter-log-refresh');
 const status = document.getElementById('filter-log-status');
@@ -14,7 +14,7 @@ const timeZone = 'Asia/Tehran';
 const dates = new Intl.DateTimeFormat('fa-IR', {timeZone, dateStyle: 'long'});
 const numbers = new Intl.NumberFormat('fa-IR', {maximumSignificantDigits: 17});
 const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
-const endpoint = '/api/bourseyar/filter-log';
+const endpoint = '/api/market/filter-log';
 let selected = new URLSearchParams(location.search).get('filter_id') || 'classic-four';
 let pending;
 let choicesKey;
@@ -125,7 +125,7 @@ download.addEventListener('click', async (event) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `bourseyar-filter-log-${selected || 'all'}.csv`;
+    link.download = `market-filter-log-${selected || 'all'}.csv`;
     document.body.append(link);
     link.click();
     link.remove();

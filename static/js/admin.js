@@ -5,7 +5,7 @@ import {
   adminSetUserStatus,
   authFetch,
   requireActiveSession,
-} from './firebase-client.js';
+} from './session.js';
 
 (() => {
   'use strict';
@@ -370,7 +370,7 @@ import {
 
       const nameCell = tr.insertCell();
       const nameStrong = document.createElement('strong');
-      nameStrong.textContent = u.displayName || '—';
+      nameStrong.textContent = u.displayName || u.email.split('@')[0];
       nameCell.append(nameStrong);
       if (isSelf) {
         const selfTag = document.createElement('span');
@@ -405,8 +405,8 @@ import {
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.className = isActive ? 'warn-btn' : 'primary';
-      toggleBtn.textContent = isActive ? 'غیرفعال کردن' : 'فعال کردن';
-      toggleBtn.disabled = isSelf || busy;
+      toggleBtn.textContent = isActive ? 'قفل حساب' : 'باز کردن قفل';
+      toggleBtn.disabled = isSelf;
       toggleBtn.title = isSelf ? 'مدیر نمی‌تواند حساب خود را غیرفعال کند' : '';
       toggleBtn.addEventListener('click', async () => {
         busy = true;
@@ -424,7 +424,7 @@ import {
       const roleBtn = document.createElement('button');
       roleBtn.type = 'button';
       roleBtn.textContent = isAdmin ? 'تبدیل به کاربر' : 'ارتقا به مدیر';
-      roleBtn.disabled = isSelf || busy;
+      roleBtn.disabled = isSelf;
       roleBtn.addEventListener('click', async () => {
         busy = true;
         setStatus('در حال تغییر نقش کاربر…');
@@ -442,7 +442,7 @@ import {
       delBtn.type = 'button';
       delBtn.className = 'danger-btn';
       delBtn.textContent = 'حذف';
-      delBtn.disabled = isSelf || busy;
+      delBtn.disabled = isSelf;
       delBtn.title = isSelf ? 'حساب خودتان قابل حذف نیست' : '';
       delBtn.addEventListener('click', () => {
         pendingDeleteUser = { uid, label: `${u.displayName || ''} (${u.email || uid})` };

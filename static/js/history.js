@@ -1,5 +1,5 @@
 import {monitorAlertNotifications} from './alert-notifications.js';
-import {authFetch, requireActiveSession} from './firebase-client.js';
+import {authFetch, requireActiveSession} from './session.js';
 
 (() => {
   'use strict';
@@ -53,7 +53,7 @@ import {authFetch, requireActiveSession} from './firebase-client.js';
     if (refresh.disabled) return;
     refresh.disabled = true;
     try {
-      const response = await authFetch('/api/bourseyar/filter-history', {signal: AbortSignal.timeout(15000)});
+      const response = await authFetch('/api/market/filter-history', {signal: AbortSignal.timeout(15000)});
       if (!response.ok) throw new Error('History request failed');
       const {date, items} = await response.json();
       document.getElementById('history-date').textContent = dates.format(new Date(`${date}T12:00:00+03:30`));

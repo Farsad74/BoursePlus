@@ -50,7 +50,7 @@
     },
     "UserWorkspaceSettings": {
       "title": "UserWorkspaceSettings",
-      "description": "Per-user BourseYar filters, watchlist holdings, owned notes, and drop alert threshold.",
+      "description": "Per-user Market filters, watchlist holdings, owned notes, and drop alert threshold.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -147,7 +147,7 @@
     },
     "/users/{userId}/workspace/{docId}": {
       "schema": { "$ref": "#/entities/UserWorkspaceSettings" },
-      "description": "Stores each user's isolated BourseYar workspace document (docId = settings)."
+      "description": "Stores each user's isolated Market workspace document (docId = settings)."
     },
     "/adminConfig/{docId}": {
       "schema": { "$ref": "#/entities/MarketCollectorConfig" },

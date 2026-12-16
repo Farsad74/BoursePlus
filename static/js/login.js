@@ -1,177 +1,94 @@
-import {
-  getUserAccount,
-  initFirebase,
-  registerUserAccount,
-  signInWithGooglePopup,
-  signOutUser,
-  waitForSignedInUser,
-} from './firebase-client.js';
-
-(() => {
-  'use strict';
-
-  const tabSignin = document.getElementById('tab-signin');
-  const tabSignup = document.getElementById('tab-signup');
-  const panelSignin = document.getElementById('panel-signin');
-  const panelSignup = document.getElementById('panel-signup');
-  const panelComplete = document.getElementById('panel-complete-signup');
-  const panelDisabled = document.getElementById('panel-disabled');
-  const authMessage = document.getElementById('auth-message');
-
-  const btnGoogleSignin = document.getElementById('btn-google-signin');
-  const signupForm = document.getElementById('signup-form');
-  const signupName = document.getElementById('signup-name');
-  const btnGoogleSignup = document.getElementById('btn-google-signup');
-  const completeForm = document.getElementById('complete-signup-form');
-  const completeName = document.getElementById('complete-name');
-  const btnComplete = document.getElementById('btn-complete-signup');
-  const btnSwitchAccount = document.getElementById('btn-switch-account');
-  const btnDisabledSignout = document.getElementById('btn-disabled-signout');
-
-  let activeMode = 'signin';
-  let pendingUser = null;
-
-  function showMessage(text = '', tone = 'error') {
-    authMessage.textContent = text;
-    authMessage.dataset.tone = tone;
-    authMessage.hidden = !text;
+const el = (id) => document.getElementById(id);
+const labels = {
+  login: 'ورود',
+  register: 'ارسال کد تأیید',
+  verify: 'تأیید و ساخت حساب',
+  forgot: 'ارسال لینک تغییر رمز',
+  reset: 'ذخیرهٔ رمز جدید',
+};
+let token = new URLSearchParams(location.hash.slice(1)).get('reset');
+if (token) history.replaceState(null, '', '/login');
+let mode;
+function message(text) {
+  el('auth-message').textContent = text;
+  el('auth-message').hidden = !text;
+}
+function show(next, text = '') {
+  mode = next;
+  message(text);
+  const signup = ['register', 'verify'].includes(mode);
+  el('tab-signin').setAttribute('aria-selected', String(!signup));
+  el('tab-signup').setAttribute('aria-selected', String(signup));
+  el('submit').textContent = labels[mode];
+  el('forgot').hidden = mode !== 'login';
+  el('email-label').hidden = el('email').disabled = mode === 'reset';
+  el('email').readOnly = mode === 'verify';
+  el('code-label').hidden = el('code').disabled = mode !== 'verify';
+  el('pass-label').hidden = el('password').disabled = [
+    'register',
+    'forgot',
+  ].includes(mode);
+  el('password').autocomplete =
+    mode === 'login' ? 'current-password' : 'new-password';
+  el('pass-title').textContent =
+    mode === 'login' ? 'رمز عبور' : 'رمز جدید (حداقل ۱۰ نویسه)';
+  el('password').value = el('code').value = '';
+  if (mode === 'verify') el('code').focus();
+}
+el('tab-signin').onclick = () => show('login');
+el('tab-signup').onclick = () => show('register');
+el('forgot').onclick = () => show('forgot');
+show(token ? 'reset' : 'login');
+el('auth').onsubmit = async (event) => {
+  event.preventDefault();
+  const action = mode;
+  const body = {
+    email: el('email').value,
+    password: el('password').value,
+    code: el('code').value.replace(/[۰-۹٠-٩]/g, (d) =>
+      String('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩'.indexOf(d) % 10),
+    ),
+  };
+  if (action === 'reset') body.token = token;
+  el('submit').disabled = true;
+  try {
+    const response = await fetch('/api/auth/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Market': '1' },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (mode !== action) return;
+    if (!response.ok) return message(data.detail);
+    if (action === 'login') location.replace('/');
+    else if (action === 'register')
+      show(
+        'verify',
+        'اگر این ایمیل آزاد باشد، کد تأیید برای آن ارسال می‌شود. اعتبار کد ۱۰ دقیقه است.',
+      );
+    else if (action === 'forgot')
+      show(
+        'login',
+        'اگر حساب فعال باشد، لینک تغییر رمز برای شما ارسال می‌شود. اعتبار لینک ۳۰ دقیقه است.',
+      );
+    else
+      show(
+        'login',
+        action === 'verify'
+          ? 'حساب ایجاد شد. وارد شوید.'
+          : 'رمز تغییر کرد. با رمز جدید وارد شوید.',
+      );
+  } catch {
+    message('ارتباط با سرور برقرار نشد.');
+  } finally {
+    el('submit').disabled = false;
   }
-
-  function setMode(mode) {
-    activeMode = mode;
-    showMessage('');
-    tabSignin.setAttribute('aria-selected', String(mode === 'signin'));
-    tabSignup.setAttribute('aria-selected', String(mode === 'signup'));
-    panelSignin.hidden = mode !== 'signin';
-    panelSignup.hidden = mode !== 'signup';
-    panelComplete.hidden = mode !== 'complete';
-    panelDisabled.hidden = mode !== 'disabled';
+};
+window.addEventListener('hashchange', () => {
+  const next = new URLSearchParams(location.hash.slice(1)).get('reset');
+  if (next) {
+    token = next;
+    history.replaceState(null, '', '/login');
+    show('reset');
   }
-
-  function setBusy(busy) {
-    btnGoogleSignin.disabled = busy;
-    btnGoogleSignup.disabled = busy;
-    btnComplete.disabled = busy;
-    btnSwitchAccount.disabled = busy;
-    btnDisabledSignout.disabled = busy;
-  }
-
-  async function handlePostAuth(user, isSignupAction, customName = '') {
-    pendingUser = user;
-    if (isSignupAction) {
-      const { account } = await registerUserAccount(user, customName);
-      if (!account) {
-        showMessage('ساخت حساب کاربری انجام نشد. دوباره تلاش کنید.');
-        return;
-      }
-      if (account.status !== 'active') {
-        setMode('disabled');
-        return;
-      }
-      window.location.replace('/');
-      return;
-    }
-
-    const account = await getUserAccount(user.uid);
-    if (!account) {
-      completeName.value = user.displayName || user.email?.split('@')[0] || '';
-      setMode('complete');
-      return;
-    }
-    if (account.status !== 'active') {
-      setMode('disabled');
-      return;
-    }
-    window.location.replace('/');
-  }
-
-  tabSignin.addEventListener('click', () => setMode('signin'));
-  tabSignup.addEventListener('click', () => setMode('signup'));
-
-  btnGoogleSignin.addEventListener('click', async () => {
-    setBusy(true);
-    showMessage('');
-    try {
-      const user = await signInWithGooglePopup();
-      await handlePostAuth(user, false);
-    } catch (error) {
-      if (error?.code !== 'auth/popup-closed-by-user') {
-        showMessage('ورود با گوگل انجام نشد. دسترسی پاپ‌آپ را بررسی کنید و دوباره تلاش کنید.');
-      }
-    } finally {
-      setBusy(false);
-    }
-  });
-
-  signupForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    setBusy(true);
-    showMessage('');
-    try {
-      const user = await signInWithGooglePopup();
-      await handlePostAuth(user, true, signupName.value);
-    } catch (error) {
-      if (error?.code !== 'auth/popup-closed-by-user') {
-        showMessage('ثبت‌نام با گوگل انجام نشد. دوباره تلاش کنید.');
-      }
-    } finally {
-      setBusy(false);
-    }
-  });
-
-  completeForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (!pendingUser) return;
-    const name = completeName.value.trim();
-    if (!name) {
-      showMessage('نام نمایشی را وارد کنید.');
-      return;
-    }
-    setBusy(true);
-    showMessage('');
-    try {
-      await handlePostAuth(pendingUser, true, name);
-    } catch {
-      showMessage('ثبت نهایی حساب کاربری ممکن نشد.');
-    } finally {
-      setBusy(false);
-    }
-  });
-
-  async function resetToLogin() {
-    setBusy(true);
-    try {
-      await signOutUser();
-      pendingUser = null;
-      setMode('signin');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  btnSwitchAccount.addEventListener('click', resetToLogin);
-  btnDisabledSignout.addEventListener('click', resetToLogin);
-
-  (async () => {
-    const reason = new URLSearchParams(window.location.search).get('reason');
-    if (reason === 'deleted') {
-      showMessage('حساب کاربری شما حذف شده است. می‌توانید اکانت جدید بسازید.');
-    } else if (reason === 'signup') {
-      setMode('signup');
-      showMessage('برای استفاده از بورس‌یار ابتدا ثبت‌نام کنید.', 'info');
-    }
-
-    await initFirebase();
-    const existingUser = await waitForSignedInUser();
-    if (existingUser) {
-      setBusy(true);
-      try {
-        await handlePostAuth(existingUser, activeMode === 'signup');
-      } catch {
-        // Stay on login page so user can retry or switch account
-      } finally {
-        setBusy(false);
-      }
-    }
-  })();
-})();
+});

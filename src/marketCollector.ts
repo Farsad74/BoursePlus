@@ -296,6 +296,10 @@ export class MarketCollector {
     if (!cleanKey || cleanKey.length > 256 || /\s/.test(cleanKey)) {
       throw new CollectorValidationError('مقدار کلید API معتبر نیست (بدون فاصله، حداکثر ۲۵۶ نویسه).');
     }
+    if (!Object.hasOwn(this.credentials, cleanLabel) && Object.keys(this.credentials).length >= KeyBudgetPool.MAX_KEYS)
+      throw new CollectorValidationError('حداکثر ۲۰ کلید قابل استفاده است.');
+    if (Object.entries(this.credentials).some(([name,key]) => name !== cleanLabel && key === cleanKey))
+      throw new CollectorValidationError('این کلید با برچسب دیگری ثبت شده است.');
     this.credentials[cleanLabel] = cleanKey;
     process.env[envName] = cleanKey;
     this.budget.updateConfig(this.credentials);
