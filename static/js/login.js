@@ -58,18 +58,19 @@ el('auth').onsubmit = async (event) => {
       body: JSON.stringify(body),
     });
     const data = await response.json();
+    const ref = data.ref ? ' شناسه پیگیری ' + data.ref : '';
     if (mode !== action) return;
     if (!response.ok) return message(data.detail);
     if (action === 'login') location.replace('/');
     else if (action === 'register')
       show(
         'verify',
-        'اگر این ایمیل آزاد باشد، کد تأیید برای آن ارسال می‌شود. اعتبار کد ۱۰ دقیقه است.',
+        'اگر این ایمیل آزاد باشد، کد تأیید برای آن ارسال می‌شود. اعتبار کد ۱۰ دقیقه است.' + ref,
       );
     else if (action === 'forgot')
       show(
         'login',
-        'اگر حساب فعال باشد، لینک تغییر رمز برای شما ارسال می‌شود. اعتبار لینک ۳۰ دقیقه است.',
+        'اگر حساب فعال باشد، لینک تغییر رمز برای شما ارسال می‌شود. اعتبار لینک ۳۰ دقیقه است.' + ref,
       );
     else
       show(

@@ -83,18 +83,26 @@ function allowed(key: string, max: number, period: number) {
 }
 async function sendMail(to: string, text: string) {
   const transport = mailTransport();
-  await transport.sendMail({
-    from: env.SMTP_FROM,
+  const from = env.SMTP_FROM!.trim();
+  const result = await transport.sendMail({
+    from,
+    envelope: { from, to: [to] },
     to,
     subject: 'دیده‌بان بازار | تأیید حساب یا تغییر رمز',
     text,
   });
+  if (!result.accepted.includes(to)) throw Error('Recipient not accepted');
+  return /\b(?:id=|queued as )([\w-]{1,80})/i.exec(result.response)?.[1];
+
 }
 export function installAuth(
   app: Express,
   evict: (uid: string) => void,
-  deliver = sendMail,
+  deliver: (to: string, text: string) => Promise<void | string> = sendMail,
 ) {
+  db.exec(`CREATE TABLE IF NOT EXISTS mail_events (
+    ref TEXT PRIMARY KEY, created INTEGER, purpose TEXT, admin INTEGER, status TEXT
+  )`);
   app.use((req, res, next) => {
     res.set({
       'Cache-Control': 'no-store',
@@ -193,11 +201,26 @@ export function installAuth(
         .prepare('SELECT uid,status,password FROM users WHERE email=?')
         .get(email);
       if (action === 'register' || action === 'forgot') {
+        const ref = randomUUID().slice(0, 12);
+        const admin = Number(email === env.ADMIN_EMAIL?.trim().toLowerCase());
+        db.prepare('INSERT INTO mail_events VALUES(?,?,?,?,?)')
+          .run(ref, now, action, admin, 'received');
+        db.exec('DELETE FROM mail_events WHERE rowid NOT IN (SELECT rowid FROM mail_events ORDER BY rowid DESC LIMIT 100)');
+        function record(status: string) {
+          try {
+            db.prepare('UPDATE mail_events SET status=? WHERE ref=?').run(status, ref);
+          } catch {
+            console.error('Cannot update mail event', ref);
+          }
+        }
         if (deliver === sendMail && !mailReady()) {
+          record('config_missing');
           return fail(res, 503, 'تنظیمات ارسال ایمیل کامل نیست.');
         }
-        if (!allowed('mail:' + email, 4, 900000))
+        if (!allowed('mail:' + email, 4, 900000)) {
+          record('rate_limited');
           return fail(res, 429, 'کمی بعد تلاش کنید.');
+        }
         const signup = action === 'register';
         if (signup ? !user : user?.status === 'active') {
           const value = signup ? String(randomInt(100000, 1000000)) : secret();
@@ -215,12 +238,21 @@ export function installAuth(
               '/login#reset=' +
               value;
           // Keep the response independent of account existence and SMTP latency.
-          void deliver(email, text).catch(() => {
-            db.prepare('DELETE FROM challenges WHERE digest=?').run(hash);
-            console.error('Email delivery failed for ' + action);
+          record('sending');
+          void deliver(email, text).then((queue) => {
+            record(queue ? 'accepted queue=' + queue : 'accepted');
+          }).catch((error) => {
+            const code = /^E[A-Z_]{1,32}$/.test(error?.code) ? error.code : 'unknown';
+            const reply = Number.isInteger(error?.responseCode) ? error.responseCode : '';
+            record(('failed ' + code + ' ' + reply).trim());
+            try {
+              db.prepare('DELETE FROM challenges WHERE digest=?').run(hash);
+            } catch {
+              console.error('Cannot clear mail challenge', ref);
+            }
           });
-        }
-        res.json({ ok: true });
+        } else record('skipped');
+        res.json({ ok: true, ref });
         return;
       }
       if (

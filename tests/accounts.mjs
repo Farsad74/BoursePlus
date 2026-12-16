@@ -21,6 +21,8 @@ test('verified accounts, reset, admin controls and persistence', async (t) => {
     app,
     () => {},
     async (to, text) => {
+      if (to === 'fail@example.org')
+        throw Object.assign(Error('secret'), { code: 'EAUTH', responseCode: 535 });
       mail.set(to, text);
     },
   );
@@ -54,9 +56,14 @@ test('verified accounts, reset, admin controls and persistence', async (t) => {
     assert.equal(res.status, status, path + ' ' + JSON.stringify(data));
     return res.headers.get('set-cookie')?.split(';')[0] || data;
   }
+  const failed = await call('auth/register', { email: 'fail@example.org' });
+  const status = db.prepare('SELECT status FROM mail_events WHERE ref=?');
+  assert.equal(status.get(failed.ref).status, 'failed EAUTH 535');
+  assert.equal(db.prepare('SELECT * FROM challenges WHERE email=?').get('fail@example.org'), undefined);
   const password = 'sample-only-4276';
   async function create(email) {
-    await call('auth/register', { email });
+    const request = await call('auth/register', { email });
+    assert.equal(status.get(request.ref).status, 'accepted');
     const code = mail.get(email).split('\n').pop();
     await call('auth/verify', { email, password, code: '000000' }, '', 400);
     await call('auth/verify', { email, password, code });
