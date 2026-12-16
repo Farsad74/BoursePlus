@@ -172,3 +172,18 @@ SMTP_FROM=info@hamrahsarmayeh.com
 ```
 
 نام کاربری و فرستنده در فایل خصوصی محیط پروژه، الگوی نصب و راهنمای تنظیم سرور به‌روز شدند. ایمیل مدیر، میزبان و پورت SMTP تغییر نکردند. در cPanel هر دو متغیر را در تنظیمات برنامه نیز ویرایش کنید و پس از ذخیره، برنامه را دوباره راه‌اندازی کنید. متغیرهای تعریف‌شده در پنل بر فایل .env اولویت دارند.
+
+## مرحلهٔ هفتم | رفع خطای ساخت در cPanel
+
+گزارش کاربر «نتیجه اجرای run JS script در cpanel» با خروجی زیر بود.
+
+```text
+returncode: 127
+> market@1.0.0 build
+> tsc
+sh: line 1: tsc: command not found
+```
+
+کامپایلر و تعریف‌های نوع در نصب Production هم نصب می‌شوند. اسکریپت build اکنون کامپایلر محلی را مستقیم با Node اجرا می‌کند. در یک پوشهٔ تازه با Node.js 24 و NODE_ENV=production، نصب با npm ci --omit=dev --no-bin-links، ساخت، سه آزمون و بررسی /api/health موفق بود. روی هاست کاربر آزمایش نشده است.
+
+در ریشهٔ برنامه روی هاست، package.json و package-lock.json را از نسخهٔ جدید بگیرید. فایل .env و پوشهٔ data را حفظ کنید. در Setup Node.js App ابتدا Run NPM Install و بعد از موفقیت، Run JS Script و build را اجرا کنید. پس از دریافت کد صفر، Application startup file را روی dist/server.js بگذارید، Save و سپس Restart را بزنید.
