@@ -106,13 +106,13 @@ npm start
 ```dotenv
 APP_URL=https://hamrahsarmayeh.com
 ADMIN_EMAIL=farsad.zamani@gmail.com
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
+SMTP_HOST=mail.hamrahsarmayeh.com
+SMTP_PORT=465
 SMTP_FROM=info@hamrahsarmayeh.com
 SMTP_USER=info@hamrahsarmayeh.com
 ```
 
-برای استفاده از smtp.gmail.com باید صندوق info@hamrahsarmayeh.com در Google Workspace فعال باشد و رمز برنامه متعلق به همین حساب باشد. اگر ایمیل دامنه روی cPanel است، نام سرور، پورت و رمز همان صندوق را مطابق Email Accounts → Connect Devices تنظیم کنید. پس از ورود رمز، اتصال را روی میزبان دارای دسترسی خروجی SMTP بررسی کنید. اگر فقط پورت ۴۶۵ مجاز است، SMTP_PORT را به ۴۶۵ تغییر دهید. برنامه روی این پورت TLS مستقیم را انتخاب می‌کند.
+برای پورت ۴۶۵ برنامه به‌صورت خودکار TLS مستقیم را فعال می‌کند. رمز صندوق info را در SMTP_PASS روی هاست ذخیره کنید و برای بررسی اتصال و احراز هویت دستور smtp:check را اجرا کنید.
 
 ```sh
 npm ci
@@ -233,3 +233,13 @@ Max address space 4294967296
 ```sh
 node --disable-wasm-trap-handler scripts/check-mail.mjs
 ```
+
+## مرحلهٔ سیزدهم | خطای احراز هویت ایمیل
+
+کاربر پس از اجرای smtp:check نتیجهٔ returncode 1 و SMTP verification failed: EAUTH را گزارش کرد. در این اجرا خطای حافظه تکرار نشد. کد گزارش‌شده به مشکل احراز هویت اشاره دارد و علت دقیق از روی آن مشخص نیست. در برنامه نام و رمز ورود از SMTP_USER و SMTP_PASS خوانده می‌شوند. SMTP_FROM نشانی فرستنده است.
+
+در صورت میزبانی صندوق info@hamrahsarmayeh.com در cPanel از Email Accounts و Connect Devices، نام و پورت Outgoing Server در بخش Secure SSL/TLS را بخوانید. از نام کامل و رمز همین صندوق استفاده کنید. اگر صندوق در Google Workspace است، نام کاربری و رمز برنامه باید متعلق به همان حساب باشند. رمز برنامهٔ Gmail شخصی مدیر با نام کاربری صندوق مستقل دامنه قابل استفاده نیست. در تنظیمات Node.js مقدارها را بدون ارسال رمز برای دیگران بررسی و ذخیره کنید و پس از Restart دوباره smtp:check را اجرا کنید. تنظیمات واقعی سرور از محیط پروژه قابل مشاهده نیستند.
+
+## مرحلهٔ چهاردهم | مشخصات قطعی صندوق cPanel
+
+تصویر Mail Client Manual Settings کاربر، سرور خروجی mail.hamrahsarmayeh.com و پورت ۴۶۵ را برای info@hamrahsarmayeh.com تأیید کرد. الگوی نصب و تنظیم محلی به‌روز شد. در Setup Node.js App و بخش Environment Variables همین مقادیر را وارد کنید. SMTP_PASS رمز خود صندوق info است. پس از Save و Restart، از Run JS Script گزینهٔ smtp:check را اجرا کنید. بررسی محلی فقط تنظیم TLS را تأیید می‌کند. احراز هویت صندوق روی هاست باید جداگانه بررسی شود.
