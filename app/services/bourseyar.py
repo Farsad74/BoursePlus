@@ -227,6 +227,10 @@ class BourseYarWorkspace:
         self.activity = FilterActivityStore(collector.store.connect)
         self.warning = None
         self.clear_capture()
+        if collector.managed:
+            self.settings = BourseYarSettings()
+            self.compiled = _compile(self.settings)
+            return
         compatibility = collector.root / 'hamrah_bourse.json'
         source = compatibility if not self.path.exists() and compatibility.is_file() else self.path
         self._settings_token = None
@@ -237,8 +241,14 @@ class BourseYarWorkspace:
         except (OSError, ValueError) as exc:
             self.settings = BourseYarSettings()
             if not isinstance(exc, FileNotFoundError):
-                self.warning = 'تنظیمات بورس‌یار خوانده نشد؛ پیش‌فرض‌ها نمایش داده می‌شوند.'
+                self.warning = 'تنظیمات بورس پلاس خوانده نشد؛ پیش‌فرض‌ها نمایش داده می‌شوند.'
         self.compiled = _compile(self.settings)
+
+    def _settings_write(self):
+        return self.collector.settings_write()
+
+    def _persist(self, settings):
+        write_json(self.path, settings.model_dump())
 
     def clear_capture(self):
         self.capture_id = None
@@ -344,7 +354,7 @@ class BourseYarWorkspace:
         self._refresh_settings()
         if all(item.symbol and item.name for item in self.settings.holdings):
             return
-        with self.collector.settings_write():
+        with self._settings_write():
             self._refresh_settings()
             directory = self._directory()
             holdings = []
@@ -356,7 +366,7 @@ class BourseYarWorkspace:
                 }))
             if holdings != self.settings.holdings:
                 settings = self.settings.model_copy(update={'holdings': holdings})
-                write_json(self.path, settings.model_dump())
+                self._persist(settings)
                 self.settings = settings
 
     def save(self, settings):
@@ -368,7 +378,7 @@ class BourseYarWorkspace:
             self._save_locked(settings, compiled)
 
     def _save_locked(self, settings, compiled):
-        with self.collector.settings_write():
+        with self._settings_write():
             self._refresh_settings()
             if settings.revision != self.settings.revision:
                 raise BourseYarRevisionConflict(
@@ -401,8 +411,10 @@ class BourseYarWorkspace:
                     'name': entry.get('name') or (existing.name if existing else ''),
                     'note': existing.note if existing else '',
                 }))
-            saved = settings.model_copy(update={'holdings': holdings, 'revision': settings.revision + 1})
-            write_json(self.path, saved.model_dump())
+            groups = {h.id:settings.groups[h.id] for h in holdings if h.id in settings.groups}
+            saved = settings.model_copy(update={'holdings': holdings, 'groups':groups,
+                                                'revision': settings.revision + 1})
+            self._persist(saved)
             self.settings, self.compiled, self.warning = saved, compiled, None
             self.matches.clear()
 
@@ -417,6 +429,8 @@ class BourseYarWorkspace:
             self.matches.clear()
 
     def _matching_rules(self, fields, *, quote_fresh):
+        if self.settings.min_scan_volume and (fields.get('interval_volume') or 0) < self.settings.min_scan_volume:
+            return
         values = {name: expression_value(value) for name, value in fields.items()}
         for rule in self.settings.filters:
             if not rule.enabled:
@@ -501,13 +515,14 @@ class BourseYarWorkspace:
         """Commit quotes and filter activity together using one settings revision."""
         with self.lock:
             def capture_activity(db, report, raw_rows, stamp):
-                self._refresh_settings()
-                self._record_activity(db, report, raw_rows, stamp)
+                if not self.collector.managed:
+                    self._refresh_settings()
+                    self._record_activity(db, report, raw_rows, stamp)
                 owned_ids = {holding.id for holding in self.settings.holdings if holding.kind == 'owned'}
                 bars = []
                 for raw in raw_rows:
                     symbol_id = str(raw['id'])
-                    if symbol_id in owned_ids:
+                    if self.collector.managed or symbol_id in owned_ids:
                         bar = daily_bar(raw, stamp)
                         if bar:
                             bars.append({'id': symbol_id, **bar})
@@ -688,7 +703,7 @@ class BourseYarWorkspace:
             }
 
     def save_owned_note(self, symbol_id, note):
-        with self.lock, self.collector.settings_write():
+        with self.lock, self._settings_write():
             self._refresh_settings()
             holdings = list(self.settings.holdings)
             for index, item in enumerate(holdings):
@@ -697,7 +712,7 @@ class BourseYarWorkspace:
                     settings = self.settings.model_copy(update={
                         'holdings': holdings, 'revision': self.settings.revision + 1,
                     })
-                    write_json(self.path, settings.model_dump())
+                    self._persist(settings)
                     self.settings = settings
                     return {'note': note}
         raise HTTPException(404, 'این نماد در فهرست سهم‌های خریداری‌شده نیست.')

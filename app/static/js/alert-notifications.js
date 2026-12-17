@@ -1,8 +1,9 @@
+const accountScope = document.documentElement.dataset.owner + ':';
 import {createAlertSound} from './alert-sound.js';
 
 const numbers = new Intl.NumberFormat('fa-IR', {maximumFractionDigits: 2});
-const matchBatchKey = 'bourseyar-last-match-notification';
-const declinePopupKey = 'bourseyar-shown-declining-alerts';
+const matchBatchKey = accountScope + 'bourseyar-last-match-notification';
+const declinePopupKey = accountScope + 'bourseyar-shown-declining-alerts';
 
 export function createAlertNotifications(onError) {
   const host = document.getElementById('bourseyar-toasts');

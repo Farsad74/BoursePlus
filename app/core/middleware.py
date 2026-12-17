@@ -35,11 +35,28 @@ def configure_middleware(application: FastAPI, auth: AuthStore) -> None:
         origin = request.headers.get('origin')
         if method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
             expected = f'{request.url.scheme}://{request.url.netloc}'
-            login_request = path in {'/login', '/logout'}
+            login_request = path in {'/login', '/logout'} or hasattr(auth,'identity')
             if ((origin and origin.rstrip('/') != expected)
                     or (not origin and login_request)
                     or request.headers.get('sec-fetch-site') in {'cross-site', 'same-site'}):
                 return JSONResponse({'detail': 'درخواست باید از همین داشبورد ارسال شود.'}, status_code=403)
+
+        if hasattr(auth,'identity'):
+            if method == 'GET' and path in {'/','/login','/static/css/portal.css','/static/js/access.js',*LOGIN_ASSETS}:
+                return await call_next(request)
+            if method == 'POST' and (path == '/logout' or path in {
+                    '/api/account/'+action for action in ('login','verify','register','forgot','reset')}):
+                return await call_next(request)
+            user = await run_in_threadpool(auth.identity,request.cookies.get(cookie_name(request)))
+            if user:
+                request.state.user = user
+                if (path.startswith(('/admin','/api/admin','/api/bourseyar/collection-interval'))
+                        and not user['admin']):
+                    return JSONResponse({'detail':'فقط مدیر دسترسی دارد.'},status_code=403)
+                return await call_next(request)
+            if path.startswith('/api/') or method not in {'GET','HEAD'}:
+                return JSONResponse({'detail':'ابتدا وارد شوید.'},status_code=401)
+            return RedirectResponse('/login',303)
 
         if (path == '/login' and method in {'GET', 'HEAD', 'POST'}) or (path == '/logout' and method == 'POST'):
             return await call_next(request)
@@ -48,7 +65,7 @@ def configure_middleware(application: FastAPI, auth: AuthStore) -> None:
         if await run_in_threadpool(auth.authenticated, request.cookies.get(cookie_name(request))):
             return await call_next(request)
         if path.startswith('/api/') or method not in {'GET', 'HEAD'}:
-            return JSONResponse({'detail': 'برای ادامه وارد بورس‌یار شوید.'}, status_code=401)
+            return JSONResponse({'detail': 'برای ادامه وارد بورس پلاس شوید.'}, status_code=401)
         return RedirectResponse('/login', status_code=303)
 
     @application.middleware('http')

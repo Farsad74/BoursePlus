@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "bourseyar"
 version = "1.0.0"
 description = "Persian market dashboard with configurable formula groups"
-requires-python = ">=3.10"
+requires-python = "==3.12.13"
 dynamic = ["dependencies"]
 
 [tool.setuptools.dynamic]

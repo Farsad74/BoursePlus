@@ -1,6 +1,7 @@
-const legacyDropKey = 'bourseyar-alert-sound';
-const playedAlertsKey = 'bourseyar-played-alerts';
-const pendingAlertsKey = 'bourseyar-pending-alert-sounds';
+const accountScope = document.documentElement.dataset.owner + ':';
+const legacyDropKey = accountScope + 'bourseyar-alert-sound';
+const playedAlertsKey = accountScope + 'bourseyar-played-alerts';
+const pendingAlertsKey = accountScope + 'bourseyar-pending-alert-sounds';
 const soundLifetime = 60_000;
 
 export function createAlertSound(onError) {
@@ -56,13 +57,15 @@ export function createAlertSound(onError) {
   }
 
   function key(button) {
-    return `bourseyar-alert-sound-${button.dataset.alertSound}`;
+    return accountScope + `bourseyar-alert-sound-${button.dataset.alertSound}`;
   }
 
   function restorePreference() {
     try {
       for (const button of buttons) {
-        const preference = sessionStorage.getItem(key(button));
+        const saved = document.documentElement.dataset.sounds;
+        const preference = saved === undefined ? sessionStorage.getItem(key(button)) :
+          String(saved.split(' ').includes(button.dataset.alertSound));
         setEnabled(button, (preference ?? (
           button.dataset.alertSound === 'drop' ? sessionStorage.getItem(legacyDropKey) : null
         )) === 'true');
@@ -91,6 +94,8 @@ export function createAlertSound(onError) {
       const value = !enabled[button.dataset.alertSound];
       setEnabled(button, value);
       try { sessionStorage.setItem(key(button), String(value)); } catch {}
+      fetch('/api/preferences/sound/'+button.dataset.alertSound+'/'+value,{method:'PUT'})
+        .then(r=>{if(!r.ok)throw Error()}).catch(()=>onError('ذخیرهٔ تنظیم صدا انجام نشد.'));
       if (!value) {
         pending[button.dataset.alertSound].clear();
         savePending();

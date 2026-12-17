@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0e141c">
-  <title>BourseYar | دیده‌بان بازار</title>
+  <title>دیده‌بان بازار | بورس پلاس | همراه سرمایه</title>
   <link rel="icon" href="/static/brand/bourseyar-favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/theme.css">
   <link rel="stylesheet" href="/static/css/bourseyar.css">
@@ -40,16 +40,7 @@
           <progress id="bourseyar-quota-progress" aria-labelledby="quota-label" value="0" max="1"></progress>
           <span class="quota-remaining"><strong id="bourseyar-quota-remaining">—</strong> باقی‌مانده</span>
         </div>
-        <form id="bourseyar-collection-form" class="collection-setting">
-          <label for="bourseyar-collection-interval">فاصلهٔ دریافت API</label>
-          <div class="collection-controls">
-            <input id="bourseyar-collection-interval" type="text" inputmode="numeric" dir="ltr"
-                   value="15" maxlength="5" aria-describedby="bourseyar-collection-unit" required>
-            <span id="bourseyar-collection-unit">ثانیه</span>
-            <button id="bourseyar-collection-save" type="submit">ذخیره</button>
-          </div>
-          <p id="bourseyar-collection-message" class="notice" role="status" hidden></p>
-        </form>
+
       </div>
     </div>
     <p id="bourseyar-message" class="notice" role="status" hidden></p>
@@ -122,6 +113,10 @@
         <h2 id="filters-page-title">فیلترها</h2>
         <div class="filters-toolbar-actions">
           <div class="drop-setting">
+            <label for="bourseyar-min-scan">حداقل حجم بازه برای فیلترها</label>
+            <input id="bourseyar-min-scan" type="number" dir="ltr" min="0" max="1000000000000000" value="0">
+          </div>
+          <div class="drop-setting">
             <label for="bourseyar-drop-pct">آستانهٔ هشدار ریزش (٪)</label>
             <input id="bourseyar-drop-pct" type="text" inputmode="decimal" dir="ltr" maxlength="16" required>
           </div>
@@ -170,6 +165,10 @@
           <option value="watch">زیر نظر</option>
           <option value="owned">خریداری‌شده</option>
         </select>
+      </div>
+      <div class="page-toolbar">
+        <label>نام گروه برای افزودن نماد <input id="bourseyar-new-group" maxlength="40" placeholder="مثلاً فلزات یا سبد بلندمدت"></label>
+        <label>نمایش گروه <select id="bourseyar-group"><option value="">همه</option></select></label>
       </div>
       <div id="bourseyar-symbol-results" class="symbol-results"></div>
       <p id="bourseyar-holdings-message" class="notice" role="status" hidden></p>

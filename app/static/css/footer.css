@@ -29,8 +29,8 @@
 
 .site-footer-logo {
   display: block;
-  width: 6.2rem;
-  height: 3.65rem;
+  width: 2.25rem;
+  height: 2.25rem;
   border: 1px solid #202b39;
   border-radius: .65rem;
   background: #050609;
@@ -65,7 +65,7 @@
 @media (max-width: 30rem) {
   .site-footer { padding: .65rem .7rem; }
   .site-footer-link { min-height: 3.35rem; gap: .55rem; }
-  .site-footer-logo { width: 5.5rem; height: 3.3rem; }
+  .site-footer-logo { width: 2rem; height: 2rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

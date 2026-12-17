@@ -35,7 +35,7 @@ import {createAlertNotifications} from './alert-notifications.js';
   let signalFilterSignature = '';
   let liveSignature = '';
   let recentSignature = '';
-  let collectionInterval = Number($('collection-interval').value);
+
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -366,7 +366,7 @@ import {createAlertNotifications} from './alert-notifications.js';
     offline = false;
     renderStatus();
     renderUsage();
-    syncCollectionInterval(result.collection_interval_seconds);
+
     renderLiveMatches(data.filter_matches || []);
     renderFilterActivity(data.filter_activity);
     updateMarketSignals(result);
@@ -385,43 +385,6 @@ import {createAlertNotifications} from './alert-notifications.js';
     syncFilterEditor();
     renderFilterPage();
   }
-
-  function syncCollectionInterval(seconds) {
-    if (!Number.isInteger(seconds)) return;
-    const input = $('collection-interval');
-    if (Number(latinNumber(input.value)) === collectionInterval) input.value = String(seconds);
-    collectionInterval = seconds;
-  }
-
-  $('collection-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const input = $('collection-interval');
-    const save = $('collection-save');
-    if (save.disabled) return;
-    const digits = latinNumber(input.value).trim();
-    const seconds = Number(digits);
-    if (!/^\d+$/.test(digits) || seconds < 2 || seconds > 86400) {
-      message('collection-message', 'فاصله را به‌صورت عدد صحیح بین ۲ و ۸۶٬۴۰۰ ثانیه وارد کنید.');
-      return;
-    }
-    input.disabled = save.disabled = true;
-    message('collection-message');
-    try {
-      await enqueue(async () => {
-        const result = await request('/collection-interval', {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({interval_seconds: seconds}),
-        });
-        collectionInterval = result.interval_seconds;
-        input.value = String(collectionInterval);
-        message('collection-message', 'فاصلهٔ دریافت ذخیره شد.');
-      });
-    } catch (error) {
-      message('collection-message', error.message);
-    } finally {
-      input.disabled = save.disabled = false;
-    }
-  });
 
   function load() {
     if (reading) return reading;
@@ -443,7 +406,7 @@ import {createAlertNotifications} from './alert-notifications.js';
   // ============ Watchlist: add, signals, remove ============
 
   // Selection changes merge with the latest saved revision, never a stale copy.
-  async function changeHolding(id, kind, symbolHint) {
+  async function changeHolding(id, kind, symbolHint, group) {
     const symbol = symbolHint || data?.holdings?.find(item => item.id === String(id))?.symbol || String(id);
     try {
       await enqueue(async () => {
@@ -451,6 +414,9 @@ import {createAlertNotifications} from './alert-notifications.js';
           if (!saved) accept(await request());
           const settings = copy(saved);
           settings.holdings = settings.holdings.filter(item => item.id !== String(id));
+          settings.groups ??= {};
+          if (!kind || group === '') delete settings.groups[id];
+          else if (group) settings.groups[id] = group;
           if (kind) settings.holdings.push({id: String(id), kind});
           try {
             accept(await request('/settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(settings)}));
@@ -493,9 +459,16 @@ import {createAlertNotifications} from './alert-notifications.js';
     return {buy, sell: reasons.length > 0, dailyDrop, reasons};
   }
 
+  $('group').addEventListener('change',renderHoldings);
   function renderHoldings() {
     if (!data) return;
-    const rows = data.holdings || [];
+    const names = saved?.groups || {};
+    const group = $('group');
+    const chosen = group.value;
+    const groups = [...new Set(Object.values(names))];
+    group.replaceChildren(new Option('همه',''),...groups.map(name=>new Option(name,name)));
+    if (groups.includes(chosen)) group.value=chosen;
+    const rows = (data.holdings || []).filter(r=>!group.value || names[r.id]===group.value);
     const alertsById = new Map((data.alerts || []).map(item => [item.id, item]));
     const sellNames = sellFilterNames();
     const dropPct = saved?.drop_pct ?? 2;
@@ -529,7 +502,11 @@ import {createAlertNotifications} from './alert-notifications.js';
       }
       select.value = row.kind;
       select.addEventListener('change', () => { select.disabled = true; changeHolding(row.id, select.value); });
-      side.append(badgeBuy, badgeSell, select, button('حذف', () => changeHolding(row.id, null)));
+      const rename = button(names[row.id] || 'تعیین گروه',()=>{
+        const value = prompt('نام گروه (برای حذف گروه خالی بگذارید)',names[row.id] || '');
+        if(value!==null) changeHolding(row.id,row.kind,row.symbol,value.trim());
+      });
+      side.append(badgeBuy, badgeSell, select, rename, button('حذف', () => changeHolding(row.id, null)));
       item.append(facts, side);
       return item;
     }));
@@ -589,7 +566,7 @@ import {createAlertNotifications} from './alert-notifications.js';
       const node = element('div', undefined, 'symbol-result');
       const name = element('div');
       name.append(element('strong', row.symbol), element('p', row.name || '', 'stock-name'));
-      node.append(name, button('افزودن', () => changeHolding(row.id, $('watch-kind').value, row.symbol)));
+      node.append(name, button('افزودن', () => changeHolding(row.id, $('watch-kind').value, row.symbol, $('new-group').value.trim())));
       return node;
     }));
     if (!rows.length) container.append(element('p', 'نمادی پیدا نشد.', 'empty'));
@@ -638,7 +615,7 @@ import {createAlertNotifications} from './alert-notifications.js';
   let historyPending = false;
   let historyByFilter = new Map();
   let historyByLegacyName = new Map();
-  const filterSignature = settings => JSON.stringify([settings.filters, settings.drop_pct]);
+  const filterSignature = settings => JSON.stringify([settings.filters, settings.drop_pct,settings.min_scan_volume]);
   const latinNumber = value => String(value).replace(/[۰-۹٠-٩]/g, digit =>
     String(digit.charCodeAt(0) - (digit >= '٠' && digit <= '٩' ? 1632 : 1776)))
     .replace(/٫/g, '.').replace(/[٬,]/g, '').trim();
@@ -1134,6 +1111,7 @@ import {createAlertNotifications} from './alert-notifications.js';
       filters: saved.filters.map(editableRule),
     };
     $('drop-pct').value = draft.drop;
+    $('min-scan').value = saved.min_scan_volume ?? 0;
   }
 
   function convertParameterValue(raw) {
@@ -1176,7 +1154,9 @@ import {createAlertNotifications} from './alert-notifications.js';
         expressions, disabled_conditions: rule.conditions.flatMap((condition, index) => condition.enabled ? [] : [index]),
         parameters};
     });
-    return {filters, drop_pct: drop};
+    const min_scan_volume = Number($('min-scan').value);
+    if (!Number.isSafeInteger(min_scan_volume) || min_scan_volume<0) throw new Error('حجم باید عدد صحیح نامنفی باشد.');
+    return {filters, drop_pct: drop,min_scan_volume};
   }
 
   async function saveFilters(event) {
@@ -1249,6 +1229,7 @@ import {createAlertNotifications} from './alert-notifications.js';
   }
 
   $('save').addEventListener('click', saveFilters);
+  $('min-scan').addEventListener('input',()=>{if(draft)markDraft()});
   $('drop-pct').addEventListener('input', () => { if (draft) { draft.drop = $('drop-pct').value; markDraft(); } });
   $('add-filter').addEventListener('click', () => {
     const choices = $('filter-choices');

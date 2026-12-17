@@ -1,3 +1,4 @@
+const accountScope = document.documentElement.dataset.owner + ':';
 import {monitorAlertNotifications} from './alert-notifications.js';
 
 (() => {
@@ -30,7 +31,7 @@ import {monitorAlertNotifications} from './alert-notifications.js';
   let noteDirty = false;
   let modalChart = null;
   let pinned = null;
-  try { pinned = localStorage.getItem('bourseyar-owned-pinned'); } catch {}
+  try { pinned = localStorage.getItem(accountScope + 'bourseyar-owned-pinned'); } catch {}
 
   function el(tag, text, className) {
     const node = document.createElement(tag);
@@ -408,7 +409,7 @@ import {monitorAlertNotifications} from './alert-notifications.js';
   $('show-book').addEventListener('click', () => {
     const book = stock.quote.book;
     const content = el('div');
-    content.append(el('p', 'همهٔ ردیف‌های موجود در آخرین دریافت بورس‌یار، تا پنج مظنه در هر سمت.', 'owned-muted'),
+    content.append(el('p', 'همهٔ ردیف‌های موجود در آخرین دریافت بورس پلاس، تا پنج مظنه در هر سمت.', 'owned-muted'),
       bookTables(book));
     dialog('همهٔ مظنه‌های ثبت‌شدهٔ ' + stock.symbol, content);
   });
@@ -441,8 +442,8 @@ import {monitorAlertNotifications} from './alert-notifications.js';
   $('pin-symbol').addEventListener('click', () => {
     pinned = pinned === selected ? null : selected;
     try {
-      if (pinned) localStorage.setItem('bourseyar-owned-pinned', pinned);
-      else localStorage.removeItem('bourseyar-owned-pinned');
+      if (pinned) localStorage.setItem(accountScope + 'bourseyar-owned-pinned', pinned);
+      else localStorage.removeItem(accountScope + 'bourseyar-owned-pinned');
     } catch {}
     renderList();
     renderPanel();

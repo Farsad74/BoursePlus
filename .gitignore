@@ -11,3 +11,12 @@ __pycache__/
 /BourseYar-deploy-*.zip
 /bourseyar-filter-log-*.csv
 *.egg-info/
+
+# SQLite runtime files and private configuration
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+.env.*
+!.env.example
+*.log

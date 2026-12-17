@@ -20,7 +20,7 @@ class PageTemplateTests(unittest.TestCase):
         page = render_page('bourseyar.html', 'filters', alert_controls=True)
 
         self.assertIn('href="/?view=filters" data-view="filters" aria-current="page"', page)
-        self.assertIn('href="https://perai.ir/"', page)
+        self.assertIn('بورس پلاس، محصولی از همراه سرمایه', page)
         self.assertNotIn('<!-- workspace-header -->', page)
         self.assertNotIn('<!-- alert-sound -->', page)
         self.assertNotIn('<!-- site-footer -->', page)
@@ -65,6 +65,14 @@ class PageTemplateTests(unittest.TestCase):
             with self.subTest(template=template):
                 page = render_page(template)
                 self.assertIn('rel="icon" href="/static/brand/bourseyar-favicon.svg"', page)
+
+    def test_company_and_product_on_every_page(self):
+        for name in ('home','access','login','admin','bourseyar','history','owned','filter-log'):
+            page = render_page(name+'.html')
+            title = page.split('<title>')[1].split('</title>')[0]
+            self.assertIn('بورس پلاس',title)
+            self.assertIn('همراه سرمایه',title)
+            self.assertNotRegex(page, r'بورس[ ‌]*یار|BourseYar')
 
 
 if __name__ == '__main__':

@@ -166,6 +166,16 @@ class BourseYarSettings(BaseModel):
     revision: int = Field(default=0, strict=True, ge=0)
     filters: list[BourseYarFilter] = Field(default_factory=default_filters, max_length=20)
     holdings: list[BourseYarHolding] = Field(default_factory=list, max_length=80)
+    groups: dict[str,str] = Field(default_factory=dict,max_length=80)
+    min_scan_volume: int = Field(default=0,ge=0,le=10**15,strict=True)
+
+    @field_validator("groups")
+    @classmethod
+    def validate_groups(cls, value):
+        if any(len(key)>120 or len(name)>40 or not name.strip() for key,name in value.items()):
+            raise ValueError('نام گروه باید بین ۱ تا ۴۰ نویسه باشد.')
+        return {key:name.strip() for key,name in value.items()}
+
     drop_pct: float = Field(default=2, gt=0, le=100)
 
     @field_validator('drop_pct', mode='before')

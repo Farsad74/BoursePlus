@@ -3,13 +3,14 @@
 import asyncio
 import signal
 
-from app.core.config import data_directory
+from dotenv import load_dotenv
+from app.core.config import data_directory, ENV_FILE
 from app.services.collector import Collector
 from app.services.market_session import session_status
 
 
 async def run():
-    collector = Collector(data_directory(), shared_settings=True)
+    collector = Collector(data_directory(), shared_settings=True, managed=True)
     collector.purge_expired()
     session = session_status(collector.now())
     if not session['active']:
@@ -34,6 +35,7 @@ async def run():
 def main():
     import fcntl
 
+    load_dotenv(ENV_FILE)
     root = data_directory()
     root.mkdir(parents=True, exist_ok=True)
     with (root / 'collector.lock').open('a+b') as lock_file:
