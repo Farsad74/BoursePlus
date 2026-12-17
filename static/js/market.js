@@ -1,14 +1,14 @@
 /* Compact market views, editable filters, closable stock tabs and watchlist alerts. */
 import {createAlertNotifications} from './alert-notifications.js';
-import {authFetch, requireActiveSession} from './firebase-client.js';
+import {authFetch, requireActiveSession} from './session.js';
 
 (() => {
   'use strict';
 
-  const $ = name => document.getElementById('bourseyar-' + name);
+  const $ = name => document.getElementById('market-' + name);
   const notifications = createAlertNotifications(text => message('message', text));
   const {toast} = notifications;
-  const endpoint = '/api/bourseyar';
+  const endpoint = '/api/market';
   const numbers = new Intl.NumberFormat('fa-IR', {maximumFractionDigits: 2});
   const times = new Intl.DateTimeFormat('fa-IR', {timeZone: 'Asia/Tehran', hour: '2-digit', minute: '2-digit', second: '2-digit'});
   const number = value => Number.isFinite(value) ? numbers.format(value) : '—';

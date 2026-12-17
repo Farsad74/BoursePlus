@@ -1,4 +1,4 @@
-# BourseYar Firestore Security Specification
+# Market Firestore Security Specification
 
 ## 1. Data Invariants
 1. A user account document `/users/{userId}` can only be created by the verified authenticated user matching `userId == request.auth.uid`, with `status == 'active'`, `role == 'user'` (unless bootstrap admin email is verified), and server timestamps `createdAt == request.time`, `updatedAt == request.time`.

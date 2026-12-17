@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "bourseyar",
+      "name": "market",
       "dependencies": {
         "compression": "^1.8.0",
         "cookie-parser": "^1.4.7",

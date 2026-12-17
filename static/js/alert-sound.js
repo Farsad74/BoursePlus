@@ -1,6 +1,7 @@
-const legacyDropKey = 'bourseyar-alert-sound';
-const playedAlertsKey = 'bourseyar-played-alerts';
-const pendingAlertsKey = 'bourseyar-pending-alert-sounds';
+import {preferences} from "./preferences.js";
+const legacyDropKey = 'market-alert-sound';
+const playedAlertsKey = 'market-played-alerts';
+const pendingAlertsKey = 'market-pending-alert-sounds';
 const soundLifetime = 60_000;
 
 export function createAlertSound(onError) {
@@ -56,15 +57,15 @@ export function createAlertSound(onError) {
   }
 
   function key(button) {
-    return `bourseyar-alert-sound-${button.dataset.alertSound}`;
+    return `market-alert-sound-${button.dataset.alertSound}`;
   }
 
   function restorePreference() {
     try {
       for (const button of buttons) {
-        const preference = sessionStorage.getItem(key(button));
+        const preference = preferences.getItem(key(button));
         setEnabled(button, (preference ?? (
-          button.dataset.alertSound === 'drop' ? sessionStorage.getItem(legacyDropKey) : null
+          button.dataset.alertSound === 'drop' ? preferences.getItem(legacyDropKey) : null
         )) === 'true');
       }
     } catch {}
@@ -72,7 +73,7 @@ export function createAlertSound(onError) {
 
   function restorePending() {
     try {
-      const saved = JSON.parse(sessionStorage.getItem(pendingAlertsKey) || '{}');
+      const saved = JSON.parse(preferences.getItem(pendingAlertsKey) || '{}');
       for (const kind of Object.keys(pending)) {
         if (!enabled[kind] || !Array.isArray(saved[kind])) continue;
         for (const [id, expires] of saved[kind]) if (expires > Date.now()) pending[kind].set(id, expires);
@@ -82,7 +83,7 @@ export function createAlertSound(onError) {
 
   function savePending() {
     try {
-      sessionStorage.setItem(pendingAlertsKey, JSON.stringify({match: [...pending.match], drop: [...pending.drop]}));
+      preferences.setItem(pendingAlertsKey, JSON.stringify({match: [...pending.match], drop: [...pending.drop]}));
     } catch {}
   }
 
@@ -90,7 +91,7 @@ export function createAlertSound(onError) {
     button.addEventListener('click', () => {
       const value = !enabled[button.dataset.alertSound];
       setEnabled(button, value);
-      try { sessionStorage.setItem(key(button), String(value)); } catch {}
+      try { preferences.setItem(key(button), String(value)); } catch {}
       if (!value) {
         pending[button.dataset.alertSound].clear();
         savePending();
@@ -131,7 +132,7 @@ export function createAlertSound(onError) {
       if (audio?.state !== 'running') return;
       const played = new Set(playedHere);
       try {
-        const shared = JSON.parse(localStorage.getItem(playedAlertsKey) || '[]');
+        const shared = JSON.parse(preferences.getItem(playedAlertsKey) || '[]');
         if (Array.isArray(shared)) for (const id of shared) played.add(id);
       } catch {}
       for (const kind of ['drop', 'match']) {
@@ -151,7 +152,7 @@ export function createAlertSound(onError) {
         queue.clear();
       }
       playedHere = [...played].slice(-512);
-      try { localStorage.setItem(playedAlertsKey, JSON.stringify(playedHere)); } catch {}
+      try { preferences.setItem(playedAlertsKey, JSON.stringify(playedHere)); } catch {}
 
       savePending();
     };

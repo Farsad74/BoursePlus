@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0e141c">
-  <title>پنل مدیریت | بورس‌یار</title>
-  <link rel="icon" href="/static/brand/bourseyar-favicon.svg" type="image/svg+xml">
+  <title>پنل مدیریت | دیده‌بان بازار</title>
+  <link rel="icon" href="/static/brand/market-favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/theme.css">
-  <link rel="stylesheet" href="/static/css/bourseyar.css">
+  <link rel="stylesheet" href="/static/css/market.css">
   <link rel="stylesheet" href="/static/css/footer.css">
   <script src="/static/js/admin.js" type="module"></script>
 </head>
@@ -93,24 +93,16 @@
           <h2>مدیریت کلیدهای API</h2>
           <span id="collector-keys-count" class="badge"></span>
         </div>
+        <p>تا ۲۰ کلید مجزا قابل استفاده است. تغییرات این فرم تا راه‌اندازی دوبارهٔ سرور باقی می‌ماند. برای ذخیرهٔ دائمی از فایل تنظیمات سرور استفاده کنید.</p>
         <form id="collector-key-form" class="admin-key-add">
           <div class="admin-field">
             <label for="key-label-select">برچسب کلید</label>
             <select id="key-label-select">
               <option value="primary">primary (اصلی)</option>
               <option value="secondary">secondary (دوم)</option>
-              <option value="backup_1">backup_1</option>
-              <option value="backup_2">backup_2</option>
-              <option value="backup_3">backup_3</option>
-              <option value="backup_4">backup_4</option>
-              <option value="backup_5">backup_5</option>
-              <option value="backup_6">backup_6</option>
-              <option value="backup_7">backup_7</option>
-              <option value="backup_8">backup_8</option>
-              <option value="backup_9">backup_9</option>
-              <option value="backup_10">backup_10</option>
-              <option value="backup_11">backup_11</option>
-              <option value="backup_12">backup_12</option>
+              <% for(let i=1;i<=18;i++){ %>
+              <option value="backup_<%= i %>">backup_<%= i %></option>
+              <% } %>
             </select>
           </div>
           <div class="admin-field admin-field-wide">

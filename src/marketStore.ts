@@ -27,7 +27,7 @@ export interface StoredDirectoryEntry {
 }
 
 /**
- * Read-only interface exposed to BourseYarRuntime and user-facing endpoints.
+ * Read-only interface exposed to MarketRuntime and user-facing endpoints.
  * User sessions can only read stored market data; they cannot write market captures
  * or alter collector state.
  */
@@ -42,7 +42,7 @@ export class MarketStore {
   private readonly db: DatabaseSync;
   readonly dbPath: string;
 
-  constructor(dbPath = path.resolve(process.cwd(), 'data', 'bourseyar.db')) {
+  constructor(dbPath = path.resolve(process.cwd(), 'data', 'market.db')) {
     this.dbPath = dbPath;
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
@@ -60,6 +60,7 @@ export class MarketStore {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS market_archive (poll_id INTEGER PRIMARY KEY, received_at_ms INTEGER NOT NULL, payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS market_capture_meta (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         poll_id INTEGER NOT NULL,
@@ -184,6 +185,7 @@ export class MarketStore {
     let storedRowCount = 0;
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      this.db.prepare('INSERT INTO market_archive VALUES(?,?,?)').run(nextPollId, receivedAtMs, JSON.stringify(rawList));
       for (const item of rawList) {
         if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
         const raw = item as Record<string, unknown>;

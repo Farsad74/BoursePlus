@@ -1,12 +1,12 @@
 import {monitorAlertNotifications} from './alert-notifications.js';
-import {authFetch, requireActiveSession} from './firebase-client.js';
+import {authFetch, requireActiveSession} from './session.js';
 
 (() => {
   'use strict';
 
   const $ = id => document.getElementById(id);
   const notifications = monitorAlertNotifications(status);
-  const endpoint = '/api/bourseyar/owned';
+  const endpoint = '/api/market/owned';
   const numberFormat = new Intl.NumberFormat('fa-IR', {maximumFractionDigits: 2});
   const dates = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {timeZone: 'Asia/Tehran', month: 'short', day: 'numeric'});
   const times = new Intl.DateTimeFormat('fa-IR', {timeZone: 'Asia/Tehran', hour: '2-digit', minute: '2-digit'});
@@ -31,8 +31,6 @@ import {authFetch, requireActiveSession} from './firebase-client.js';
   let noteDirty = false;
   let modalChart = null;
   let pinned = null;
-  try { pinned = localStorage.getItem('bourseyar-owned-pinned'); } catch {}
-
   function el(tag, text, className) {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -408,7 +406,7 @@ import {authFetch, requireActiveSession} from './firebase-client.js';
   $('show-book').addEventListener('click', () => {
     const book = stock.quote.book;
     const content = el('div');
-    content.append(el('p', 'همهٔ ردیف‌های موجود در آخرین دریافت بورس‌یار، تا پنج مظنه در هر سمت.', 'owned-muted'),
+    content.append(el('p', 'همهٔ ردیف‌های موجود در آخرین دریافت دیده‌بان بازار، تا پنج مظنه در هر سمت.', 'owned-muted'),
       bookTables(book));
     dialog('همهٔ مظنه‌های ثبت‌شدهٔ ' + stock.symbol, content);
   });
@@ -438,12 +436,13 @@ import {authFetch, requireActiveSession} from './firebase-client.js';
     modalChart = null;
     $('dialog-content').replaceChildren();
   });
-  $('pin-symbol').addEventListener('click', () => {
-    pinned = pinned === selected ? null : selected;
+  $('pin-symbol').addEventListener('click', async () => {
+    const next = pinned === selected ? null : selected;
     try {
-      if (pinned) localStorage.setItem('bourseyar-owned-pinned', pinned);
-      else localStorage.removeItem('bourseyar-owned-pinned');
-    } catch {}
+      const response = await authFetch('/api/auth/pin', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({pinned:next})});
+      if(!response.ok) throw Error();
+      pinned = next;
+    } catch { window.alert('ذخیرهٔ نماد سنجاق‌شده انجام نشد.'); return; }
     renderList();
     renderPanel();
   });
@@ -479,7 +478,8 @@ import {authFetch, requireActiveSession} from './firebase-client.js';
     frame = requestAnimationFrame(renderCharts);
   });
   observer.observe($('owned-panel'));
-  requireActiveSession().then(() => {
+  requireActiveSession().then(({account}) => {
+    pinned = account.pinned;
     refresh();
     setInterval(() => { if (!document.hidden || notifications.soundEnabled) refresh(); }, 10000);
   }).catch(() => {});

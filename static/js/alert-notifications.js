@@ -1,14 +1,15 @@
+import {preferences} from "./preferences.js";
 import {createAlertSound} from './alert-sound.js';
-import {authFetch, requireActiveSession} from './firebase-client.js';
+import {authFetch, requireActiveSession} from './session.js';
 
 const numbers = new Intl.NumberFormat('fa-IR', {maximumFractionDigits: 2});
-const matchBatchKey = 'bourseyar-last-match-notification';
-const declinePopupKey = 'bourseyar-shown-declining-alerts';
+const matchBatchKey = 'market-last-match-notification';
+const declinePopupKey = 'market-shown-declining-alerts';
 
 export function createAlertNotifications(onError) {
-  const host = document.getElementById('bourseyar-toasts');
-  const matchTemplate = document.getElementById('bourseyar-match-popup');
-  const dropDialog = document.getElementById('bourseyar-sell-dialog');
+  const host = document.getElementById('market-toasts');
+  const matchTemplate = document.getElementById('market-match-popup');
+  const dropDialog = document.getElementById('market-sell-dialog');
   const dropTitle = dropDialog.querySelector('#sell-title');
   const dropLabel = dropDialog.querySelector('.sell-label');
   const dropBody = dropDialog.querySelector('.sell-body');
@@ -21,13 +22,13 @@ export function createAlertNotifications(onError) {
   let activeDrops = new Set();
   let lastMatchBatch;
   try {
-    lastMatchBatch = sessionStorage.getItem(matchBatchKey);
-    const saved = JSON.parse(sessionStorage.getItem(declinePopupKey) || '[]');
+    lastMatchBatch = preferences.getItem(matchBatchKey);
+    const saved = JSON.parse(preferences.getItem(declinePopupKey) || '[]');
     if (Array.isArray(saved)) for (const id of saved) shownDeclines.add(id);
   } catch {}
 
   if (!supportsPopover) host.removeAttribute('popover');
-  document.getElementById('bourseyar-sell-close').addEventListener('click', () => dropDialog.close());
+  document.getElementById('market-sell-close').addEventListener('click', () => dropDialog.close());
   dropDialog.addEventListener('close', () => {
     if (!dropDialog.open) placeToasts(false);
   });
@@ -55,7 +56,7 @@ export function createAlertNotifications(onError) {
     dropLabel.textContent = sell ? sellLabel : 'هشدار ریزش';
     dropBody.replaceChildren(...content);
     dropDialog.querySelector('.sell-advice').hidden = !sell;
-    document.getElementById('bourseyar-sell-remove').hidden = !sell;
+    document.getElementById('market-sell-remove').hidden = !sell;
     if (!dropDialog.open) placeToasts(true);
   }
 
@@ -135,7 +136,7 @@ export function createAlertNotifications(onError) {
     const fresh = batches.filter(batch => isNewMatchBatch(batch.id));
     if (!fresh.length) return;
     lastMatchBatch = fresh.at(-1).id;
-    try { sessionStorage.setItem(matchBatchKey, lastMatchBatch); } catch {}
+    try { preferences.setItem(matchBatchKey, lastMatchBatch); } catch {}
 
     const matches = new Map();
     for (const batch of fresh) {
@@ -193,7 +194,7 @@ export function createAlertNotifications(onError) {
       activeDrops = current;
       if (sawDecline) {
         while (shownDeclines.size > 200) shownDeclines.delete(shownDeclines.values().next().value);
-        try { sessionStorage.setItem(declinePopupKey, JSON.stringify([...shownDeclines])); } catch {}
+        try { preferences.setItem(declinePopupKey, JSON.stringify([...shownDeclines])); } catch {}
       }
       if (entered.length) showDrops(entered, displayedSellId);
       sound.play('drop', eventIds);
@@ -211,7 +212,7 @@ export function monitorAlertNotifications(onError) {
     pending = true;
     try {
       await requireActiveSession();
-      const response = await authFetch('/api/bourseyar/notifications', {signal: AbortSignal.timeout(15000)});
+      const response = await authFetch('/api/market/notifications', {signal: AbortSignal.timeout(15000)});
       if (response.ok) notifications.update(await response.json());
     } catch {
       // The next check retries without replaying alerts from the last successful response.

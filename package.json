@@ -1,30 +1,37 @@
 {
-  "name": "bourseyar",
+  "name": "market",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-  "dev": "tsx server.ts",
-  "build": "tsc",
-  "start": "node dist/server.js",
-  "lint": "tsc --noEmit"
-},
-  "dependencies": {
-    "compression": "^1.8.0",
-    "cookie-parser": "^1.4.7",
-    "dotenv": "^16.4.7",
-    "ejs": "^3.1.10",
-    "express": "^4.21.2"
+    "dev": "node --use-env-proxy --import tsx server.ts",
+    "build": "node node_modules/typescript/bin/tsc",
+    "start": "node --use-env-proxy dist/server.js",
+    "lint": "tsc --noEmit",
+    "test": "npm run build && node --test tests/*.mjs",
+    "keys:import": "node scripts/import-keys.mjs",
+    "smtp:check": "node --disable-wasm-trap-handler scripts/check-mail.mjs",
+    "signup:check": "node --disable-wasm-trap-handler scripts/check-signup.mjs",
+    "smtp:send-test": "node --disable-wasm-trap-handler scripts/send-test.mjs"
   },
-  "devDependencies": {
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+  "dependencies": {
     "@types/compression": "^1.7.5",
     "@types/cookie-parser": "^1.4.8",
     "@types/ejs": "^3.1.5",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
-    "eslint": "^10.17.0",
-    "tsx": "^4.19.2",
+    "@types/nodemailer": "^8.0.2",
+    "compression": "^1.8.0",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "nodemailer": "^10.6.7",
     "typescript": "^5.7.2"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "eslint": "^10.17.0",
+    "tsx": "^4.19.2"
   }
 }

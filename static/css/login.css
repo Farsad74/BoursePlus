@@ -94,3 +94,4 @@ input {
 @media (prefers-reduced-motion: reduce) {
   button { transition: none; }
 }
+#auth input { display:block; width:100%; margin-top:.4rem; }
