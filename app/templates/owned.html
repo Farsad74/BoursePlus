@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e141c">
+  <title>سهم‌های خریداری‌شده | بورس‌یار</title>
+  <link rel="icon" href="/static/brand/bourseyar-favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <link rel="stylesheet" href="/static/css/bourseyar.css">
+  <link rel="stylesheet" href="/static/css/owned.css">
+  <link rel="stylesheet" href="/static/css/footer.css">
+  <script src="/static/js/owned.js" type="module"></script>
+</head>
+<body>
+  <a class="skip-link" href="#page-main">رفتن به محتوای صفحه</a>
+  <!-- workspace-header -->
+  <main id="page-main" class="frame owned-frame">
+    <div class="owned-heading">
+      <h1>سهم‌های خریداری‌شده</h1>
+      <button id="owned-refresh" class="refresh" type="button" aria-label="تازه‌سازی فهرست">↻</button>
+    </div>
+    <p class="notice" id="owned-status" role="status" hidden></p>
+    <div class="owned-layout">
+      <aside class="owned-list" aria-labelledby="owned-list-heading">
+        <div class="owned-section-head"><h2 id="owned-list-heading">نمادهای من</h2><span id="owned-count"></span></div>
+        <div id="owned-items"></div>
+        <p id="owned-empty" class="empty" hidden>هنوز سهمی با وضعیت «خریداری‌شده» ثبت نشده است.</p>
+      </aside>
+      <section class="owned-placeholder" id="owned-placeholder" aria-label="جزئیات سهم">
+        <p>برای دیدن جزئیات، یک نماد را انتخاب کن.</p>
+      </section>
+      <article id="owned-panel" class="owned-panel" aria-labelledby="selected-symbol" hidden>
+        <header class="owned-summary">
+          <div class="owned-section-head">
+            <div>
+              <div class="owned-actions"><h2 id="selected-symbol"></h2><button id="pin-symbol" type="button" aria-pressed="false" aria-label="سنجاق کردن نماد">☆</button></div>
+              <p id="selected-company"></p>
+            </div>
+            <div class="owned-price"><strong id="selected-price"></strong><span id="selected-change"></span></div>
+          </div>
+          <dl id="selected-facts" class="owned-facts"></dl>
+          <div class="owned-panel-nav">
+            <a href="#price-range">جزئیات</a>
+            <details id="owned-more">
+              <summary>بیشتر</summary>
+              <nav aria-label="گزینه‌های نماد">
+                <a href="#owned-evaluation">ارزیابی نماد</a>
+                <a href="#owned-chart">نمودار قیمت</a>
+                <a href="#owned-note">یادداشت</a>
+                <a href="/?view=filters">هشدار شرطی و فیلترها</a>
+                <a href="#owned-trades">سابقهٔ معاملات</a>
+                <a id="owned-codal" href="https://www.codal.ir/">کدال، مجامع و افزایش سرمایه</a>
+                <a id="owned-tse" href="https://www.tsetmc.com/">تابلوی TSETMC</a>
+              </nav>
+            </details>
+          </div>
+        </header>
+        <details class="owned-card" id="price-range" open>
+          <summary>بازهٔ قیمت و کندل روز</summary>
+          <div id="price-track" class="owned-range" hidden>
+            <div dir="ltr" class="owned-range-line"><span id="range-session"></span><span id="range-last"></span></div>
+            <div dir="ltr" class="owned-range-labels"><span id="range-low"></span><span id="range-high"></span></div>
+          </div>
+          <dl id="range-facts" class="owned-facts"></dl>
+        </details>
+        <section class="owned-card owned-book">
+          <div class="owned-section-head"><h2>مظنه‌های عرضه و تقاضا</h2></div>
+          <div id="book-tables"></div>
+          <p id="book-empty" class="empty" hidden>مظنه‌ای در آخرین دادهٔ این نماد موجود نیست.</p>
+          <div class="owned-actions">
+            <button id="show-book" type="button">همهٔ مظنه‌ها</button>
+            <button id="show-depth" type="button">نمودار عمق</button>
+          </div>
+        </section>
+        <details class="owned-card" id="owned-tal">
+          <summary>مرحلهٔ معاملات پایانی <span>۱۲:۴۵ تا ۱۳:۰۰</span></summary>
+          <p class="owned-muted">این بازه مربوط به نمادهای مشمول است. خوراک فعلی بورس‌یار وضعیت، حجم و مظنهٔ جداگانهٔ این مرحله را ثبت نمی‌کند.</p>
+        </details>
+        <details class="owned-card" id="owned-chart" open>
+          <summary>نمودار قیمت</summary>
+          <div class="chart-controls">
+            <div id="chart-periods" class="owned-actions" role="group" aria-label="بازهٔ نمودار">
+              <button type="button" data-period="day" aria-pressed="true">روز</button>
+              <button type="button" data-period="7" aria-pressed="false">هفته</button>
+              <button type="button" data-period="30" aria-pressed="false">ماه</button>
+              <button type="button" data-period="90" aria-pressed="false">۳ ماه</button>
+              <button type="button" data-period="365" aria-pressed="false">سال</button>
+            </div>
+            <div id="chart-modes" class="owned-actions" role="group" aria-label="نوع نمودار">
+              <button type="button" data-mode="line" aria-pressed="true">خطی</button>
+              <button type="button" data-mode="candles" aria-pressed="false">شمعی</button>
+              <button id="show-chart" type="button">نمای بزرگ</button>
+            </div>
+          </div>
+          <canvas id="price-chart" role="img" aria-label="نمودار قیمت نماد"></canvas>
+          <p id="chart-empty" class="empty" hidden>برای این بازه هنوز داده‌ای ثبت نشده است.</p>
+          <p id="chart-caption" class="owned-muted"></p>
+        </details>
+        <details class="owned-card" id="owned-participants">
+          <summary>حقیقی و حقوقی</summary>
+          <div id="participant-table"></div>
+        </details>
+        <details class="owned-card" id="owned-retail">
+          <summary>روند معاملات حقیقی</summary>
+          <div id="retail-modes" class="owned-actions" role="group" aria-label="شاخص نمودار حقیقی">
+            <button type="button" data-indicator="net" aria-pressed="true">خالص حجم خرید</button>
+            <button type="button" data-indicator="power" aria-pressed="false">قدرت خرید</button>
+            <button type="button" data-indicator="per_capita" aria-pressed="false">سرانهٔ تقریبی خرید</button>
+          </div>
+          <canvas id="retail-chart" role="img" aria-label="روند معاملات حقیقی نماد"></canvas>
+          <p id="retail-empty" class="empty" hidden>داده‌ای برای این شاخص ثبت نشده است.</p>
+        </details>
+        <details class="owned-card" id="owned-evaluation">
+          <summary>ارزیابی نماد</summary>
+          <dl id="evaluation-facts" class="owned-facts"></dl>
+        </details>
+        <details class="owned-card">
+          <summary>بازدهی</summary>
+          <dl id="return-facts" class="owned-facts"></dl>
+        </details>
+        <details class="owned-card">
+          <summary>اطلاعات تکمیلی</summary>
+          <dl id="extra-facts" class="owned-facts"></dl>
+        </details>
+        <details class="owned-card" id="owned-trades">
+          <summary>سابقهٔ معاملات روزانه</summary>
+          <div id="trade-table"></div>
+        </details>
+        <details class="owned-card" id="owned-note">
+          <summary>یادداشت نماد</summary>
+          <form id="note-form" class="owned-note-form">
+            <label for="note-text">یادداشت شخصی</label>
+            <textarea id="note-text" maxlength="1000" rows="4"></textarea>
+            <button class="primary" type="submit">ذخیرهٔ یادداشت</button>
+            <p id="note-status" class="owned-muted" role="status"></p>
+          </form>
+        </details>
+      </article>
+    </div>
+  </main>
+  <dialog id="owned-dialog" aria-labelledby="dialog-heading">
+    <div class="owned-section-head">
+      <h2 id="dialog-heading"></h2>
+      <form method="dialog"><button type="submit">بستن</button></form>
+    </div>
+    <div id="dialog-content"></div>
+  </dialog>
+  <!-- site-footer -->
+</body>
+</html>

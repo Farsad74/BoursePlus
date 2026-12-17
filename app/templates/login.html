@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e141c">
+  <title>ورود به بورس‌یار</title>
+  <link rel="icon" href="/static/brand/bourseyar-favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <link rel="stylesheet" href="/static/css/login.css">
+  <link rel="stylesheet" href="/static/css/footer.css">
+</head>
+<body>
+  <main class="login-card">
+    <header>
+      <img src="/static/brand/bourseyar.svg" width="45" height="45" alt="">
+      <h1>ورود به بورس‌یار</h1>
+    </header>
+    <!-- login-message -->
+    <form action="/login" method="post">
+      <label for="username">نام کاربری</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none"
+             dir="ltr" maxlength="64" spellcheck="false" required>
+      <label for="password">گذرواژه</label>
+      <input id="password" name="password" type="password" autocomplete="current-password"
+             dir="ltr" maxlength="256" required>
+      <button type="submit">ورود</button>
+    </form>
+  </main>
+  <!-- site-footer -->
+</body>
+</html>
