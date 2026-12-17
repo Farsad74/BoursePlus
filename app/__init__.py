@@ -1,0 +1,1 @@
+"""BourseYar application package."""
